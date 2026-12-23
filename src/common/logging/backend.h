@@ -1,9 +1,11 @@
 // Copyright 2014-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
+// Changed for RecompArch, December 2026: includes <string>, which it uses (Windows build).
 
 #pragma once
 
+#include <string>
 #include <string_view>
 #include "common/logging/filter.h"
 #ifdef HAVE_LIBRETRO
