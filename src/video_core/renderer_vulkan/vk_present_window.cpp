@@ -1,6 +1,7 @@
 // Copyright 2023-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
+// Changed for RecompArch, December 2026: a window without a surface gets its pictures in memory.
 
 #include "common/microprofile.h"
 #include "common/settings.h"
@@ -95,23 +96,32 @@ bool CanBlitToSwapchain(const vk::PhysicalDevice& physical_device, vk::Format fo
     };
 }
 
+[[nodiscard]] bool HasSurface(const Frontend::EmuWindow& window) {
+    return window.GetWindowInfo().type != Frontend::WindowSystemType::Headless;
+}
+
 } // Anonymous namespace
 
 PresentWindow::PresentWindow(Frontend::EmuWindow& emu_window_, const Instance& instance_,
                              Scheduler& scheduler_, bool low_refresh_rate_)
     : emu_window{emu_window_}, instance{instance_}, scheduler{scheduler_},
       low_refresh_rate{low_refresh_rate_},
-      surface{CreateSurface(instance.GetInstance(), emu_window)}, next_surface{surface},
-      swapchain{instance, emu_window.GetFramebufferLayout().width,
-                emu_window.GetFramebufferLayout().height, surface, low_refresh_rate_},
+      surface{HasSurface(emu_window) ? CreateSurface(instance.GetInstance(), emu_window)
+                                     : vk::SurfaceKHR{}},
+      next_surface{surface},
+      swapchain{HasSurface(emu_window)
+                    ? std::make_unique<Swapchain>(instance, emu_window.GetFramebufferLayout().width,
+                                                  emu_window.GetFramebufferLayout().height, surface,
+                                                  low_refresh_rate_)
+                    : nullptr},
       graphics_queue{instance.GetGraphicsQueue()}, present_renderpass{CreateRenderpass()},
       vsync_enabled{Settings::values.use_vsync.GetValue()},
       blit_supported{
-          CanBlitToSwapchain(instance.GetPhysicalDevice(), swapchain.GetSurfaceFormat().format)},
+          CanBlitToSwapchain(instance.GetPhysicalDevice(), GetSurfaceFormat())},
       use_present_thread{Settings::values.async_presentation.GetValue()},
       last_render_surface{emu_window.GetWindowInfo().render_surface} {
 
-    const u32 num_images = swapchain.GetImageCount();
+    const u32 num_images = ImageCount();
     const vk::Device device = instance.GetDevice();
 
     const vk::CommandPoolCreateInfo pool_info = {
@@ -169,6 +179,7 @@ PresentWindow::~PresentWindow() {
         device.destroyFramebuffer(frame.framebuffer);
         device.destroySemaphore(frame.render_ready);
         device.destroyFence(frame.present_done);
+        DestroyPixels(&frame);
         vmaDestroyImage(instance.GetAllocator(), frame.image, frame.allocation);
     }
 }
@@ -185,7 +196,7 @@ void PresentWindow::RecreateFrame(Frame* frame, u32 width, u32 height) {
         vmaDestroyImage(instance.GetAllocator(), frame->image, frame->allocation);
     }
 
-    const vk::Format format = swapchain.GetSurfaceFormat().format;
+    const vk::Format format = GetSurfaceFormat();
     const vk::ImageCreateInfo image_info = {
         .imageType = vk::ImageType::e2D,
         .format = format,
@@ -370,7 +381,117 @@ void PresentWindow::NotifySurfaceChanged() {
 #endif
 }
 
+void PresentWindow::DestroyPixels(Frame* frame) {
+    if (frame->pixels) {
+        vmaDestroyBuffer(instance.GetAllocator(), frame->pixels, frame->pixels_allocation);
+        frame->pixels = vk::Buffer{};
+    }
+}
+
+void PresentWindow::CopyToMemory(Frame* frame) {
+    const u64 size = static_cast<u64>(frame->width) * frame->height * 4;
+    if (!frame->pixels || frame->pixels_size != size) {
+        DestroyPixels(frame);
+        const VkBufferCreateInfo buffer_info = static_cast<VkBufferCreateInfo>(vk::BufferCreateInfo{
+            .size = size,
+            .usage = vk::BufferUsageFlagBits::eTransferDst,
+        });
+        const VmaAllocationCreateInfo alloc_info = {
+            .flags = VMA_ALLOCATION_CREATE_MAPPED_BIT |
+                     VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT,
+            .usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
+            .requiredFlags = 0,
+            .preferredFlags = 0,
+            .pool = VK_NULL_HANDLE,
+            .pUserData = nullptr,
+        };
+        VkBuffer buffer{};
+        VmaAllocationInfo allocated{};
+        const VkResult result =
+            vmaCreateBuffer(instance.GetAllocator(), &buffer_info, &alloc_info, &buffer,
+                            &frame->pixels_allocation, &allocated);
+        if (result != VK_SUCCESS) [[unlikely]] {
+            LOG_CRITICAL(Render_Vulkan, "Failed allocating a picture's memory with error {}",
+                         static_cast<int>(result));
+            UNREACHABLE();
+        }
+        frame->pixels = vk::Buffer{buffer};
+        frame->mapped_pixels = static_cast<const u8*>(allocated.pMappedData);
+        frame->pixels_size = size;
+    }
+
+    const vk::CommandBuffer cmdbuf = frame->cmdbuf;
+    cmdbuf.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+    const vk::ImageMemoryBarrier image_barrier{
+        .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+        .dstAccessMask = vk::AccessFlagBits::eTransferRead,
+        .oldLayout = vk::ImageLayout::eTransferSrcOptimal,
+        .newLayout = vk::ImageLayout::eTransferSrcOptimal,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = frame->image,
+        .subresourceRange{
+            .aspectMask = vk::ImageAspectFlagBits::eColor,
+            .baseMipLevel = 0,
+            .levelCount = 1,
+            .baseArrayLayer = 0,
+            .layerCount = VK_REMAINING_ARRAY_LAYERS,
+        },
+    };
+    cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eColorAttachmentOutput,
+                           vk::PipelineStageFlagBits::eTransfer, {}, {}, {}, image_barrier);
+    const vk::BufferImageCopy copy{
+        .bufferOffset = 0,
+        .bufferRowLength = 0,
+        .bufferImageHeight = 0,
+        .imageSubresource = MakeImageSubresourceLayers(),
+        .imageOffset = {0, 0, 0},
+        .imageExtent = {frame->width, frame->height, 1},
+    };
+    cmdbuf.copyImageToBuffer(frame->image, vk::ImageLayout::eTransferSrcOptimal, frame->pixels,
+                             copy);
+    const vk::BufferMemoryBarrier buffer_barrier{
+        .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+        .dstAccessMask = vk::AccessFlagBits::eHostRead,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .buffer = frame->pixels,
+        .offset = 0,
+        .size = VK_WHOLE_SIZE,
+    };
+    cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eHost,
+                           {}, {}, buffer_barrier, {});
+    cmdbuf.end();
+
+    const vk::PipelineStageFlags wait_stage = vk::PipelineStageFlagBits::eAllCommands;
+    const vk::SubmitInfo submit_info = {
+        .waitSemaphoreCount = 1,
+        .pWaitSemaphores = &frame->render_ready,
+        .pWaitDstStageMask = &wait_stage,
+        .commandBufferCount = 1,
+        .pCommandBuffers = &cmdbuf,
+    };
+    try {
+        std::scoped_lock submit_lock{scheduler.submit_mutex};
+        graphics_queue.submit(submit_info, frame->present_done);
+    } catch (vk::DeviceLostError& err) {
+        LOG_CRITICAL(Render_Vulkan, "Device lost during present submit: {}", err.what());
+        UNREACHABLE();
+    }
+    // (GetRenderFrame waits for the same fence, and resets it)
+    while (instance.GetDevice().waitForFences(frame->present_done, false,
+                                              std::numeric_limits<u64>::max()) !=
+           vk::Result::eSuccess) {
+    }
+    vmaInvalidateAllocation(instance.GetAllocator(), frame->pixels_allocation, 0, VK_WHOLE_SIZE);
+    emu_window.TakeFrame(frame->mapped_pixels, frame->width, frame->height);
+}
+
 void PresentWindow::CopyToSwapchain(Frame* frame) {
+    if (!swapchain) {
+        CopyToMemory(frame);
+        return;
+    }
     const auto recreate_swapchain = [&] {
 #ifdef ANDROID
         {
@@ -381,13 +502,13 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
 #endif
         std::scoped_lock submit_lock{scheduler.submit_mutex};
         graphics_queue.waitIdle();
-        swapchain.Create(frame->width, frame->height, surface, low_refresh_rate);
+        swapchain->Create(frame->width, frame->height, surface, low_refresh_rate);
     };
 
 #ifndef ANDROID
     const bool use_vsync = Settings::values.use_vsync.GetValue();
     const bool size_changed =
-        swapchain.GetWidth() != frame->width || swapchain.GetHeight() != frame->height;
+        swapchain->GetWidth() != frame->width || swapchain->GetHeight() != frame->height;
     const bool vsync_changed = vsync_enabled != use_vsync;
     if (vsync_changed || size_changed) [[unlikely]] {
         vsync_enabled = use_vsync;
@@ -395,11 +516,11 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
     }
 #endif
 
-    while (!swapchain.AcquireNextImage()) {
+    while (!swapchain->AcquireNextImage()) {
         recreate_swapchain();
     }
 
-    const vk::Image swapchain_image = swapchain.Image();
+    const vk::Image swapchain_image = swapchain->Image();
 
     const vk::CommandBufferBeginInfo begin_info = {
         .flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit,
@@ -407,7 +528,7 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
     const vk::CommandBuffer cmdbuf = frame->cmdbuf;
     cmdbuf.begin(begin_info);
 
-    const vk::Extent2D extent = swapchain.GetExtent();
+    const vk::Extent2D extent = swapchain->GetExtent();
     const std::array pre_barriers{
         vk::ImageMemoryBarrier{
             .srcAccessMask = vk::AccessFlagBits::eNone,
@@ -486,8 +607,8 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
         vk::PipelineStageFlagBits::eAllGraphics,
     };
 
-    const vk::Semaphore present_ready = swapchain.GetPresentReadySemaphore();
-    const vk::Semaphore image_acquired = swapchain.GetImageAcquiredSemaphore();
+    const vk::Semaphore present_ready = swapchain->GetPresentReadySemaphore();
+    const vk::Semaphore image_acquired = swapchain->GetImageAcquiredSemaphore();
     const std::array wait_semaphores = {image_acquired, frame->render_ready};
 
     vk::SubmitInfo submit_info = {
@@ -509,7 +630,7 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
         UNREACHABLE();
     }
 
-    swapchain.Present();
+    swapchain->Present();
 }
 
 vk::RenderPass PresentWindow::CreateRenderpass() {
@@ -529,7 +650,7 @@ vk::RenderPass PresentWindow::CreateRenderpass() {
     };
 
     const vk::AttachmentDescription color_attachment = {
-        .format = swapchain.GetSurfaceFormat().format,
+        .format = GetSurfaceFormat(),
         .loadOp = vk::AttachmentLoadOp::eClear,
         .storeOp = vk::AttachmentStoreOp::eStore,
         .stencilLoadOp = vk::AttachmentLoadOp::eDontCare,

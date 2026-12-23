@@ -1,6 +1,7 @@
 // Copyright 2014-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
+// Changed for RecompArch, December 2026: pictures in memory for a window of type Headless.
 
 #pragma once
 
@@ -167,6 +168,11 @@ public:
 
     /// Polls window events
     virtual void PollEvents() = 0;
+
+    /// A window of type Headless has no surface: the Vulkan renderer gives it every finished picture
+    /// here instead (blue, green, red, alpha; rows from the top, packed). Called on the renderer's
+    /// own thread; the pixels are only good during the call.
+    virtual void TakeFrame(const u8* pixels, u32 width, u32 height) {}
 
     /**
      * Returns a GraphicsContext that the frontend provides that is shared with the emu window. This

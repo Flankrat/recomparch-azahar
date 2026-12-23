@@ -1,9 +1,11 @@
 // Copyright 2023-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
+// Changed for RecompArch, December 2026: a window without a surface gets its pictures in memory.
 
 #include <atomic>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <queue>
 #include "common/polyfill_thread.h"
@@ -32,6 +34,11 @@ struct Frame {
     vk::Semaphore render_ready;
     vk::Fence present_done;
     vk::CommandBuffer cmdbuf;
+    // Without a surface: the picture in memory
+    vk::Buffer pixels;
+    VmaAllocation pixels_allocation;
+    const u8* mapped_pixels;
+    u64 pixels_size;
 };
 
 class PresentWindow final {
@@ -60,17 +67,22 @@ public:
     }
 
     u32 ImageCount() const noexcept {
-        return swapchain.GetImageCount();
+        return swapchain ? swapchain->GetImageCount() : 3;
     }
 
     vk::Format GetSurfaceFormat() const noexcept {
-        return swapchain.GetSurfaceFormat().format;
+        return swapchain ? swapchain->GetSurfaceFormat().format : vk::Format::eB8G8R8A8Unorm;
     }
 
 private:
     void PresentThread(std::stop_token token);
 
     void CopyToSwapchain(Frame* frame);
+
+    /// Without a surface: copies the frame to memory and hands it to the window.
+    void CopyToMemory(Frame* frame);
+
+    void DestroyPixels(Frame* frame);
 
     vk::RenderPass CreateRenderpass();
 
@@ -81,7 +93,7 @@ private:
     bool low_refresh_rate;
     vk::SurfaceKHR surface;
     vk::SurfaceKHR next_surface{};
-    Swapchain swapchain;
+    std::unique_ptr<Swapchain> swapchain; ///< None for a window without a surface
     vk::CommandPool command_pool;
     vk::Queue graphics_queue;
     vk::RenderPass present_renderpass;
