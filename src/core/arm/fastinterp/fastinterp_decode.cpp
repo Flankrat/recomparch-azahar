@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
 // Changed for RecompArch, December 2026: ASX and SAX parallel instructions added, UHSUB8 mended.
+// Changed for RecompArch, December 2026: VCVTR told from VCVT.
 
 // FastInterp decode: raw ARM/Thumb16/Thumb32 instructions -> DecodedInst.
 
@@ -2731,7 +2732,7 @@ static void DecodeArmCoprocessor(u32 inst, DecodedInst& out) {
                 // so the dest (sd) must use single numbering regardless.
                 // opc3[0] (bit[16]): 0=unsigned(0xC), 1=signed(0xD)
                 // bit[7] is rounding mode, not signed/unsigned
-                out.vfp.flags = ((opc3 & 1) ? 0 : 1) | 2; // bit 0 = 1 if unsigned, bit 1 = to_int
+                out.vfp.flags = ((opc3 & 1) ? 0 : 1) | 2 | ((opc2 & 2) ? 4 : 0); // bit 0: unsigned, 1: to_int, 2: towards zero
                 out.vfp.sd = (Vd << 1) | D;               // Sd (int, always single)
                 if (is_double) {
                     out.vfp.sm = (M << 4) | Vm; // Dm (double)

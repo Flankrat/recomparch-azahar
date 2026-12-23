@@ -1,6 +1,7 @@
 // Copyright 2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
+// Changed for RecompArch, December 2026: the PC's usual rounding for the kernel.
 
 // Thumb16 handlers, working directly on the Thumb encoding (no ARM translation).
 //
@@ -1049,7 +1050,9 @@ handle_ThumbSwi: {
         timer->AddTicks(executed);
         executed = 0;
 
+        RecompArch::Vfp::LeaveHostFpu();
         svc_context_->CallSVC(svc_num);
+        RecompArch::Vfp::SetHostFpu(state_.fpscr); // (perhaps another thread's)
     }
     local_pc = state_.regs[15];
     goto done;

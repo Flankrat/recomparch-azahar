@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
 // Changed for RecompArch, December 2026: ASX and SAX parallel instructions added, UHSUB8 mended.
+// Changed for RecompArch, December 2026: the PC's usual rounding for the kernel.
 
 // ARM Miscellaneous handlers: Clz, Swi, Mrs, Msr, sign/zero extend (Sxtb,
 //     Sxth, Uxtb, Uxth), byte reverse (Rev, Rev16, Revsh), saturating add/sub
@@ -30,7 +31,9 @@ handle_Swi: {
         timer->AddTicks(executed);
         executed = 0;
 
+        RecompArch::Vfp::LeaveHostFpu();
         svc_context_->CallSVC(svc_num);
+        RecompArch::Vfp::SetHostFpu(state_.fpscr); // (perhaps another thread's)
     }
     // Kernel may have switched thread context via LoadContext,
     // which changes state_.regs[15]. Reload local_pc and exit the

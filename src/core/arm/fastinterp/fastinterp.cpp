@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
 // Changed for RecompArch, December 2026: Run() can be told where to stop (SetStopCheck); ASX and SAX parallel instructions added, UHSUB8 mended.
+// Changed for RecompArch, December 2026: the PC's floating-point unit is set as FPSCR says while a program runs.
 
 #include <bit>
 #include <cmath>
@@ -15,6 +16,7 @@
 #include "core/core_timing.h"
 #include "core/hle/kernel/svc.h"
 #include "core/memory.h"
+#include "core/recomparch/vfp_host.h"
 
 namespace Core::FastInterp {
 
@@ -65,8 +67,21 @@ void ARM_FastInterp::LogUnhandledInstruction(u32 pc) {
               pc, raw, state_.thumb_mode, GetCPSR());
 }
 
+namespace {
+// The PC's rounding as the program wants it, for as long as this lives
+struct ProgramRounding {
+    explicit ProgramRounding(u32 fpscr) {
+        RecompArch::Vfp::SetHostFpu(fpscr);
+    }
+    ~ProgramRounding() {
+        RecompArch::Vfp::LeaveHostFpu();
+    }
+};
+} // namespace
+
 void ARM_FastInterp::Run() {
     halted_ = false;
+    const ProgramRounding rounding(state_.fpscr);
 
     // Run until the timer slice is exhausted, flushing ticks to the timer per block so the
     // downcount stays live. This mirrors Dynarmic (which flushes incrementally via its
@@ -127,6 +142,7 @@ void ARM_FastInterp::Run() {
 }
 
 void ARM_FastInterp::Step() {
+    const ProgramRounding rounding(state_.fpscr);
     u32 pc = state_.PC();
 
     // Decode single instruction block

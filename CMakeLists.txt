@@ -70,6 +70,13 @@ foreach (f IN LISTS shaders)
 endforeach()
 
 # ---- the library
+# the interpreter calculates with the program's rounding: the compiler may not work numbers out by itself
+if (MSVC)
+    set(exact_floats "/clang:-frounding-math;/clang:-ffp-contract=off")
+else()
+    set(exact_floats "-frounding-math;-ffp-contract=off")
+endif()
+set_source_files_properties(src/core/arm/fastinterp/fastinterp.cpp src/core/recomparch/vfp.cpp PROPERTIES COMPILE_OPTIONS "${exact_floats}")
 file(GLOB_RECURSE sources CONFIGURE_DEPENDS src/common/*.cpp src/core/*.cpp src/audio_core/*.cpp src/network/*.cpp src/video_core/*.cpp)
 list(FILTER sources EXCLUDE REGEX "/src/common/(x64|aarch64)/")
 if (AZAHAR_X64)

@@ -1,17 +1,27 @@
 // Copyright 2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
+// Changed for RecompArch, December 2026: arithmetic by FPSCR's rules (core/recomparch/vfp_host.h).
 
 // VFP (Floating Point) handlers: Register transfers (VmovArmToS, etc.),
 //     Single precision (VaddS, VsubS, etc.), Double precision (VaddD, etc.),
 //     Comparison (VcmpS, VcmpD, etc.), Conversion (VcvtSToInt, etc.),
 //     Load/Store (VldrS, VstrS, VldrD, VstrD)
 
+// The calculations, on bit patterns
+namespace Fpu = RecompArch::Vfp::host;
+using RecompArch::Vfp::Neg;
+#define VFP_D_BITS(idx) \
+    (static_cast<u64>(state_.vfp_regs[(idx) * 2 + 1]) << 32 | state_.vfp_regs[(idx) * 2])
+#define VFP_D_SET_BITS(idx, val) do { \
+    const u64 vfp_d_bits_ = (val); \
+    state_.vfp_regs[(idx) * 2] = static_cast<u32>(vfp_d_bits_); \
+    state_.vfp_regs[(idx) * 2 + 1] = static_cast<u32>(vfp_d_bits_ >> 32); \
+} while(0)
+
 // Helper macros for VFP register access (bit_cast/memcpy: no aliasing UB).
 // #undef'd at the bottom of this file.
 #define VFP_S_READ(idx) (std::bit_cast<float>(state_.vfp_regs[(idx)]))
-#define VFP_S_WRITE(idx, val) \
-    (state_.vfp_regs[(idx)] = std::bit_cast<u32>(static_cast<float>(val)))
 #define VFP_S_READ_U32(idx) (state_.vfp_regs[(idx)])
 #define VFP_S_WRITE_U32(idx, val) (state_.vfp_regs[(idx)] = (val))
 
@@ -21,10 +31,6 @@
     std::memcpy(&vfp_d_read_tmp_, &state_.vfp_regs[(idx) * 2], sizeof(vfp_d_read_tmp_)); \
     vfp_d_read_tmp_; \
 })
-#define VFP_D_WRITE(idx, val) do { \
-    double vfp_d_tmp_ = (val); \
-    std::memcpy(&state_.vfp_regs[(idx) * 2], &vfp_d_tmp_, sizeof(vfp_d_tmp_)); \
-} while(0)
 
 // VFP Register Transfer: VMOV ARM to single VFP
 handle_VmovArmToS:
@@ -62,66 +68,76 @@ handle_Vmrs:
 handle_Vmsr:
     CHECK_COND();
     state_.fpscr = state_.regs[inst->vfp.rt];
+    RecompArch::Vfp::SetHostFpu(state_.fpscr);
     ADVANCE_AND_DISPATCH();
 
 handle_VaddS:
     CHECK_COND();
-    VFP_S_WRITE(inst->vfp.sd, VFP_S_READ(inst->vfp.sn) + VFP_S_READ(inst->vfp.sm));
+    VFP_S_WRITE_U32(inst->vfp.sd,
+        Fpu::Add(VFP_S_READ_U32(inst->vfp.sn), VFP_S_READ_U32(inst->vfp.sm), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VsubS:
     CHECK_COND();
-    VFP_S_WRITE(inst->vfp.sd, VFP_S_READ(inst->vfp.sn) - VFP_S_READ(inst->vfp.sm));
+    VFP_S_WRITE_U32(inst->vfp.sd,
+        Fpu::Sub(VFP_S_READ_U32(inst->vfp.sn), VFP_S_READ_U32(inst->vfp.sm), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VmulS:
     CHECK_COND();
-    VFP_S_WRITE(inst->vfp.sd, VFP_S_READ(inst->vfp.sn) * VFP_S_READ(inst->vfp.sm));
+    VFP_S_WRITE_U32(inst->vfp.sd,
+        Fpu::Mul(VFP_S_READ_U32(inst->vfp.sn), VFP_S_READ_U32(inst->vfp.sm), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VdivS:
     CHECK_COND();
-    VFP_S_WRITE(inst->vfp.sd, VFP_S_READ(inst->vfp.sn) / VFP_S_READ(inst->vfp.sm));
+    VFP_S_WRITE_U32(inst->vfp.sd,
+        Fpu::Div(VFP_S_READ_U32(inst->vfp.sn), VFP_S_READ_U32(inst->vfp.sm), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VmlaS:
     CHECK_COND();
-    VFP_S_WRITE(inst->vfp.sd, VFP_S_READ(inst->vfp.sd) + VFP_S_READ(inst->vfp.sn) * VFP_S_READ(inst->vfp.sm));
+    VFP_S_WRITE_U32(inst->vfp.sd,
+        Fpu::Add(VFP_S_READ_U32(inst->vfp.sd), Fpu::Mul(VFP_S_READ_U32(inst->vfp.sn), VFP_S_READ_U32(inst->vfp.sm), state_.fpscr), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VmlsS:
     CHECK_COND();
-    VFP_S_WRITE(inst->vfp.sd, VFP_S_READ(inst->vfp.sd) - VFP_S_READ(inst->vfp.sn) * VFP_S_READ(inst->vfp.sm));
+    VFP_S_WRITE_U32(inst->vfp.sd,
+        Fpu::Add(VFP_S_READ_U32(inst->vfp.sd), Neg(Fpu::Mul(VFP_S_READ_U32(inst->vfp.sn), VFP_S_READ_U32(inst->vfp.sm), state_.fpscr)), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VnmlaS:
     CHECK_COND();
-    VFP_S_WRITE(inst->vfp.sd, -VFP_S_READ(inst->vfp.sd) - VFP_S_READ(inst->vfp.sn) * VFP_S_READ(inst->vfp.sm));
+    VFP_S_WRITE_U32(inst->vfp.sd,
+        Fpu::Add(Neg(VFP_S_READ_U32(inst->vfp.sd)), Neg(Fpu::Mul(VFP_S_READ_U32(inst->vfp.sn), VFP_S_READ_U32(inst->vfp.sm), state_.fpscr)), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VnmlsS:
     CHECK_COND();
-    VFP_S_WRITE(inst->vfp.sd, -VFP_S_READ(inst->vfp.sd) + VFP_S_READ(inst->vfp.sn) * VFP_S_READ(inst->vfp.sm));
+    VFP_S_WRITE_U32(inst->vfp.sd,
+        Fpu::Add(Neg(VFP_S_READ_U32(inst->vfp.sd)), Fpu::Mul(VFP_S_READ_U32(inst->vfp.sn), VFP_S_READ_U32(inst->vfp.sm), state_.fpscr), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VnmulS:
     CHECK_COND();
-    VFP_S_WRITE(inst->vfp.sd, -(VFP_S_READ(inst->vfp.sn) * VFP_S_READ(inst->vfp.sm)));
+    VFP_S_WRITE_U32(inst->vfp.sd,
+        Neg(Fpu::Mul(VFP_S_READ_U32(inst->vfp.sn), VFP_S_READ_U32(inst->vfp.sm), state_.fpscr)));
     ADVANCE_AND_DISPATCH();
 
 handle_VabsS:
     CHECK_COND();
-    VFP_S_WRITE(inst->vfp.sd, std::fabs(VFP_S_READ(inst->vfp.sm)));
+    VFP_S_WRITE_U32(inst->vfp.sd, RecompArch::Vfp::Abs(VFP_S_READ_U32(inst->vfp.sm)));
     ADVANCE_AND_DISPATCH();
 
 handle_VnegS:
     CHECK_COND();
-    VFP_S_WRITE(inst->vfp.sd, -VFP_S_READ(inst->vfp.sm));
+    VFP_S_WRITE_U32(inst->vfp.sd, Neg(VFP_S_READ_U32(inst->vfp.sm)));
     ADVANCE_AND_DISPATCH();
 
 handle_VsqrtS:
     CHECK_COND();
-    VFP_S_WRITE(inst->vfp.sd, std::sqrt(VFP_S_READ(inst->vfp.sm)));
+    VFP_S_WRITE_U32(inst->vfp.sd, Fpu::Sqrt(VFP_S_READ_U32(inst->vfp.sm), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VmovS:
@@ -137,62 +153,71 @@ handle_VmovImmS:
 
 handle_VaddD:
     CHECK_COND();
-    VFP_D_WRITE(inst->vfp.sd, VFP_D_READ(inst->vfp.sn) + VFP_D_READ(inst->vfp.sm));
+    VFP_D_SET_BITS(inst->vfp.sd,
+        Fpu::Add(VFP_D_BITS(inst->vfp.sn), VFP_D_BITS(inst->vfp.sm), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VsubD:
     CHECK_COND();
-    VFP_D_WRITE(inst->vfp.sd, VFP_D_READ(inst->vfp.sn) - VFP_D_READ(inst->vfp.sm));
+    VFP_D_SET_BITS(inst->vfp.sd,
+        Fpu::Sub(VFP_D_BITS(inst->vfp.sn), VFP_D_BITS(inst->vfp.sm), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VmulD:
     CHECK_COND();
-    VFP_D_WRITE(inst->vfp.sd, VFP_D_READ(inst->vfp.sn) * VFP_D_READ(inst->vfp.sm));
+    VFP_D_SET_BITS(inst->vfp.sd,
+        Fpu::Mul(VFP_D_BITS(inst->vfp.sn), VFP_D_BITS(inst->vfp.sm), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VdivD:
     CHECK_COND();
-    VFP_D_WRITE(inst->vfp.sd, VFP_D_READ(inst->vfp.sn) / VFP_D_READ(inst->vfp.sm));
+    VFP_D_SET_BITS(inst->vfp.sd,
+        Fpu::Div(VFP_D_BITS(inst->vfp.sn), VFP_D_BITS(inst->vfp.sm), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VmlaD:
     CHECK_COND();
-    VFP_D_WRITE(inst->vfp.sd, VFP_D_READ(inst->vfp.sd) + VFP_D_READ(inst->vfp.sn) * VFP_D_READ(inst->vfp.sm));
+    VFP_D_SET_BITS(inst->vfp.sd,
+        Fpu::Add(VFP_D_BITS(inst->vfp.sd), Fpu::Mul(VFP_D_BITS(inst->vfp.sn), VFP_D_BITS(inst->vfp.sm), state_.fpscr), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VmlsD:
     CHECK_COND();
-    VFP_D_WRITE(inst->vfp.sd, VFP_D_READ(inst->vfp.sd) - VFP_D_READ(inst->vfp.sn) * VFP_D_READ(inst->vfp.sm));
+    VFP_D_SET_BITS(inst->vfp.sd,
+        Fpu::Add(VFP_D_BITS(inst->vfp.sd), Neg(Fpu::Mul(VFP_D_BITS(inst->vfp.sn), VFP_D_BITS(inst->vfp.sm), state_.fpscr)), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VnmlaD:
     CHECK_COND();
-    VFP_D_WRITE(inst->vfp.sd, -VFP_D_READ(inst->vfp.sd) - VFP_D_READ(inst->vfp.sn) * VFP_D_READ(inst->vfp.sm));
+    VFP_D_SET_BITS(inst->vfp.sd,
+        Fpu::Add(Neg(VFP_D_BITS(inst->vfp.sd)), Neg(Fpu::Mul(VFP_D_BITS(inst->vfp.sn), VFP_D_BITS(inst->vfp.sm), state_.fpscr)), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VnmlsD:
     CHECK_COND();
-    VFP_D_WRITE(inst->vfp.sd, -VFP_D_READ(inst->vfp.sd) + VFP_D_READ(inst->vfp.sn) * VFP_D_READ(inst->vfp.sm));
+    VFP_D_SET_BITS(inst->vfp.sd,
+        Fpu::Add(Neg(VFP_D_BITS(inst->vfp.sd)), Fpu::Mul(VFP_D_BITS(inst->vfp.sn), VFP_D_BITS(inst->vfp.sm), state_.fpscr), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VnmulD:
     CHECK_COND();
-    VFP_D_WRITE(inst->vfp.sd, -(VFP_D_READ(inst->vfp.sn) * VFP_D_READ(inst->vfp.sm)));
+    VFP_D_SET_BITS(inst->vfp.sd,
+        Neg(Fpu::Mul(VFP_D_BITS(inst->vfp.sn), VFP_D_BITS(inst->vfp.sm), state_.fpscr)));
     ADVANCE_AND_DISPATCH();
 
 handle_VabsD:
     CHECK_COND();
-    VFP_D_WRITE(inst->vfp.sd, std::fabs(VFP_D_READ(inst->vfp.sm)));
+    VFP_D_SET_BITS(inst->vfp.sd, RecompArch::Vfp::Abs(VFP_D_BITS(inst->vfp.sm)));
     ADVANCE_AND_DISPATCH();
 
 handle_VnegD:
     CHECK_COND();
-    VFP_D_WRITE(inst->vfp.sd, -VFP_D_READ(inst->vfp.sm));
+    VFP_D_SET_BITS(inst->vfp.sd, Neg(VFP_D_BITS(inst->vfp.sm)));
     ADVANCE_AND_DISPATCH();
 
 handle_VsqrtD:
     CHECK_COND();
-    VFP_D_WRITE(inst->vfp.sd, std::sqrt(VFP_D_READ(inst->vfp.sm)));
+    VFP_D_SET_BITS(inst->vfp.sd, Fpu::Sqrt(VFP_D_BITS(inst->vfp.sm), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VmovD:
@@ -284,80 +309,33 @@ handle_VcmpzD:
 
 handle_VcvtSToInt:
     CHECK_COND();
-    {
-        float val = VFP_S_READ(inst->vfp.sm);
-        // VCVT truncates towards zero; the cast does that directly. Out-of-range/NaN
-        // values rely on ARM64 fcvtzs/fcvtzu saturation, matching VFP semantics.
-        s32 result;
-        if (inst->vfp.flags & 1) {
-            // Unsigned
-            result = static_cast<s32>(static_cast<u32>(val));
-        } else {
-            // Signed
-            result = static_cast<s32>(val);
-        }
-        VFP_S_WRITE_U32(inst->vfp.sd, static_cast<u32>(result));
-    }
+    // (flags bit 2: VCVT, always towards zero; without it VCVTR, by FPSCR)
+    VFP_S_WRITE_U32(inst->vfp.sd, Fpu::ToInt(VFP_S_READ_U32(inst->vfp.sm), !(inst->vfp.flags & 1), inst->vfp.flags & 4, state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VcvtIntToS:
     CHECK_COND();
-    {
-        u32 bits = VFP_S_READ_U32(inst->vfp.sm);
-        float result;
-        if (inst->vfp.flags & 1) {
-            // Unsigned
-            result = static_cast<float>(bits);
-        } else {
-            // Signed
-            result = static_cast<float>(static_cast<s32>(bits));
-        }
-        VFP_S_WRITE(inst->vfp.sd, result);
-    }
+    VFP_S_WRITE_U32(inst->vfp.sd, Fpu::FromInt<u32>(VFP_S_READ_U32(inst->vfp.sm), !(inst->vfp.flags & 1), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VcvtDToS:
     CHECK_COND();
-    VFP_S_WRITE(inst->vfp.sd, static_cast<float>(VFP_D_READ(inst->vfp.sm)));
+    VFP_S_WRITE_U32(inst->vfp.sd, Fpu::DoubleToSingle(VFP_D_BITS(inst->vfp.sm), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VcvtSToD:
     CHECK_COND();
-    VFP_D_WRITE(inst->vfp.sd, static_cast<double>(VFP_S_READ(inst->vfp.sm)));
+    VFP_D_SET_BITS(inst->vfp.sd, Fpu::SingleToDouble(VFP_S_READ_U32(inst->vfp.sm), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VcvtDToInt:
     CHECK_COND();
-    {
-        double val = VFP_D_READ(inst->vfp.sm);
-        // VCVT truncates towards zero; the cast does that directly. Out-of-range/NaN
-        // values rely on ARM64 fcvtzs/fcvtzu saturation, matching VFP semantics.
-        s32 result;
-        if (inst->vfp.flags & 1) {
-            // Unsigned
-            result = static_cast<s32>(static_cast<u32>(val));
-        } else {
-            // Signed
-            result = static_cast<s32>(val);
-        }
-        VFP_S_WRITE_U32(inst->vfp.sd, static_cast<u32>(result));
-    }
+    VFP_S_WRITE_U32(inst->vfp.sd, Fpu::ToInt(VFP_D_BITS(inst->vfp.sm), !(inst->vfp.flags & 1), inst->vfp.flags & 4, state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VcvtIntToD:
     CHECK_COND();
-    {
-        u32 bits = VFP_S_READ_U32(inst->vfp.sm);
-        double result;
-        if (inst->vfp.flags & 1) {
-            // Unsigned
-            result = static_cast<double>(bits);
-        } else {
-            // Signed
-            result = static_cast<double>(static_cast<s32>(bits));
-        }
-        VFP_D_WRITE(inst->vfp.sd, result);
-    }
+    VFP_D_SET_BITS(inst->vfp.sd, Fpu::FromInt<u64>(VFP_S_READ_U32(inst->vfp.sm), !(inst->vfp.flags & 1), state_.fpscr));
     ADVANCE_AND_DISPATCH();
 
 handle_VldrS:
@@ -482,9 +460,9 @@ handle_VstmD:
     }
     ADVANCE_AND_DISPATCH();
 
+#undef VFP_D_BITS
+#undef VFP_D_SET_BITS
 #undef VFP_S_READ
-#undef VFP_S_WRITE
 #undef VFP_S_READ_U32
 #undef VFP_S_WRITE_U32
 #undef VFP_D_READ
-#undef VFP_D_WRITE
