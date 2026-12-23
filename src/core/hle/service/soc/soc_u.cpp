@@ -1,6 +1,7 @@
 // Copyright 2014-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
+// Changed for RecompArch, December 2026: no network for programs unless it is allowed (core/recomparch/network_access.h).
 
 #include <algorithm>
 #include <cstring>
@@ -19,6 +20,7 @@
 #include "core/hle/kernel/shared_memory.h"
 #include "core/hle/result.h"
 #include "core/hle/service/soc/soc_u.h"
+#include "core/recomparch/network_access.h"
 #include "network/socket_manager.h"
 
 #ifdef _WIN32
@@ -836,6 +838,12 @@ void SOC_U::Socket(Kernel::HLERequestContext& ctx) {
     if (type != SOCK_DGRAM && type != SOCK_STREAM) {
         rb.Push(UnimplementedFunction(ErrorModule::SOC)); // TODO(Subv): Correct error code
         rb.Skip(1, false);
+        return;
+    }
+
+    if (!RecompArch::NetworkAllowed()) {
+        rb.Push(ResultSuccess);
+        rb.Push(TranslateError(ERRNO(ENETDOWN)));
         return;
     }
 
@@ -1725,14 +1733,17 @@ void SOC_U::GetHostByAddr(Kernel::HLERequestContext& ctx) {
     auto [platform_addr, platform_addr_len] =
         CTRSockAddr::ToPlatform(*reinterpret_cast<CTRSockAddr*>(addr.data()));
 
+    const bool allowed = RecompArch::NetworkAllowed();
     struct hostent* result =
-        ::gethostbyaddr(reinterpret_cast<char*>(&platform_addr), platform_addr_len, type);
+        allowed ? ::gethostbyaddr(reinterpret_cast<char*>(&platform_addr), platform_addr_len, type)
+                : nullptr;
 
     IPC::RequestBuilder rb = rp.MakeBuilder(2, 2);
     rb.Push(ResultSuccess);
     s32 ret;
     if (!result) {
-        rb.Push(ret = TranslateError(GET_ERRNO));
+        rb.Push(ret = TranslateError(allowed ? GET_ERRNO : ERRNO(ENETDOWN)));
+        rb.PushStaticBuffer({}, 0); // (the answer names a buffer in any case)
     } else {
         rb.Push(ret = 0);
         rb.PushStaticBuffer(HostEntToHostByNameData(result), 0);
@@ -1747,13 +1758,16 @@ void SOC_U::GetHostByName(Kernel::HLERequestContext& ctx) {
     [[maybe_unused]] u32 out_buf_len = rp.Pop<u32>();
     auto host_name = rp.PopStaticBuffer();
 
-    struct hostent* result = ::gethostbyname(reinterpret_cast<char*>(host_name.data()));
+    const bool allowed = RecompArch::NetworkAllowed();
+    struct hostent* result =
+        allowed ? ::gethostbyname(reinterpret_cast<char*>(host_name.data())) : nullptr;
 
     IPC::RequestBuilder rb = rp.MakeBuilder(2, 2);
     rb.Push(ResultSuccess);
     s32 ret;
     if (!result) {
-        rb.Push(ret = TranslateError(GET_ERRNO));
+        rb.Push(ret = TranslateError(allowed ? GET_ERRNO : ERRNO(ENETDOWN)));
+        rb.PushStaticBuffer({}, 0); // (the answer names a buffer in any case)
     } else {
         rb.Push(ret = 0);
         rb.PushStaticBuffer(HostEntToHostByNameData(result), 0);
@@ -2068,7 +2082,9 @@ void SOC_U::GetAddrInfoImpl(Kernel::HLERequestContext& ctx) {
 
     s32 ret = -1;
     addrinfo* out = nullptr;
-    if (hints_size > 0) {
+    if (!RecompArch::NetworkAllowed()) {
+        ret = EAI_AGAIN;
+    } else if (hints_size > 0) {
         CTRAddrInfo ctr_hints;
         std::memcpy(&ctr_hints, hints_buff.data(), hints_size);
         addrinfo hints = CTRAddrInfo::ToPlatform(ctr_hints);
@@ -2125,6 +2141,10 @@ void SOC_U::GetNameInfoImpl(Kernel::HLERequestContext& ctx) {
     u32 hostlen = rp.Pop<u32>();
     u32 servlen = rp.Pop<u32>();
     s32 flags = NameInfoFlagsToPlatform(rp.Pop<s32>());
+    if (!RecompArch::NetworkAllowed()) {
+        // (the address and port in digits need nobody's answer; a name does)
+        flags |= NI_NUMERICHOST;
+    }
     auto sa_buff = rp.PopStaticBuffer();
 
     CTRSockAddr ctr_sa;
@@ -2279,6 +2299,9 @@ SOC_U::~SOC_U() {
 }
 
 std::optional<SOC_U::InterfaceInfo> SOC_U::GetDefaultInterfaceInfo() {
+    if (!RecompArch::NetworkAllowed()) {
+        return std::nullopt;
+    }
     if (this->interface_info_cached) {
         return InterfaceInfo(this->interface_info);
     }

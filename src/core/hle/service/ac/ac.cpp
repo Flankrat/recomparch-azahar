@@ -1,6 +1,7 @@
 // Copyright 2016-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
+// Changed for RecompArch, December 2026: no connection unless the network is allowed (core/recomparch/network_access.h).
 
 #include <vector>
 #include "common/archives.h"
@@ -20,6 +21,7 @@
 #include "core/hle/service/ac/ac_u.h"
 #include "core/hle/service/soc/soc_u.h"
 #include "core/memory.h"
+#include "core/recomparch/network_access.h"
 
 SERIALIZE_EXPORT_IMPL(Service::AC::Module)
 SERVICE_CONSTRUCT_IMPL(Service::AC::Module)
@@ -48,7 +50,7 @@ void Module::Interface::ConnectAsync(Kernel::HLERequestContext& ctx) {
     if (ac->connect_event) {
         ac->connect_event->SetName("AC:connect_event");
         ac->connect_event->Signal();
-        ac->ac_connected = true;
+        ac->ac_connected = RecompArch::NetworkAllowed();
     }
 
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
@@ -62,7 +64,11 @@ void Module::Interface::GetConnectResult(Kernel::HLERequestContext& ctx) {
     rp.Skip(2, false); // ProcessId descriptor
 
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
-    rb.Push(ResultSuccess);
+    // ("not connected", as below)
+    rb.Push(RecompArch::NetworkAllowed()
+                ? ResultSuccess
+                : Result(static_cast<ErrorDescription>(302), ErrorModule::AC,
+                         ErrorSummary::InvalidState, ErrorLevel::Usage));
 
     LOG_WARNING(Service_AC, "(STUBBED) called");
 }
@@ -116,7 +122,8 @@ void Module::Interface::GetStatus(Kernel::HLERequestContext& ctx) {
 
     IPC::RequestBuilder rb = rp.MakeBuilder(2, 0);
     rb.Push(ResultSuccess);
-    rb.Push<u32>(static_cast<u32>(Status::STATUS_INTERNET));
+    rb.Push<u32>(static_cast<u32>(RecompArch::NetworkAllowed() ? Status::STATUS_INTERNET
+                                                               : Status::STATUS_ENABLED));
 }
 
 void Module::Interface::GetWifiStatus(Kernel::HLERequestContext& ctx) {
@@ -124,7 +131,9 @@ void Module::Interface::GetWifiStatus(Kernel::HLERequestContext& ctx) {
 
     IPC::RequestBuilder rb = rp.MakeBuilder(2, 0);
     rb.Push(ResultSuccess);
-    rb.Push<u32>(static_cast<u32>(WifiStatus::STATUS_CONNECTED_SLOT1));
+    rb.Push<u32>(static_cast<u32>(RecompArch::NetworkAllowed()
+                                      ? WifiStatus::STATUS_CONNECTED_SLOT1
+                                      : WifiStatus::STATUS_DISCONNECTED));
 }
 
 void Module::Interface::GetInfraPriority(Kernel::HLERequestContext& ctx) {

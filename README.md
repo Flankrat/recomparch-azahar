@@ -15,6 +15,10 @@ Thanks to the authors of Azahar, Citra, and of Dolphin and yuzu, whose work part
 - Installing titles, downloading, web access, encrypted connections, Download Play, figures.
 - The window, the OpenGL renderer, the compilers for processor code at run time, the plugin loader, remote control.
 
+## What is switched off
+- The network. A program sees a console without a connection, and nothing here opens a socket for it. The program that uses this library
+  can allow it (`src/core/recomparch/network_access.h`).
+
 ## What is still in, but can't be used
 - "Artic": a client that reads a program from a real console over the network. Nothing here starts it.
 

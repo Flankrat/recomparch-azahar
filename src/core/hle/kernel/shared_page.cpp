@@ -1,6 +1,7 @@
 // Copyright 2015-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
+// Changed for RecompArch, December 2026: no connection unless the network is allowed (core/recomparch/network_access.h).
 
 #include <chrono>
 #include <cstring>
@@ -14,6 +15,7 @@
 #include "core/hle/kernel/shared_page.h"
 #include "core/hle/service/ptm/ptm.h"
 #include "core/movie.h"
+#include "core/recomparch/network_access.h"
 
 SERIALIZE_EXPORT_IMPL(SharedPage::Handler)
 
@@ -93,8 +95,9 @@ Handler::Handler(Core::Timing& timing, u64 override_init_time) : timing(timing) 
     // TODO(PabloMK7)
     // Set wifi state to internet, to fake a connection from the NDM service.
     // Remove once it is figured out how NDM uses AC to connect at console boot.
-    SetWifiLinkLevel(WifiLinkLevel::Best);
-    SetWifiState(WifiState::Internet);
+    const bool allowed = RecompArch::NetworkAllowed();
+    SetWifiLinkLevel(allowed ? WifiLinkLevel::Best : WifiLinkLevel::Off);
+    SetWifiState(allowed ? WifiState::Internet : WifiState::Enabled);
 }
 
 u64 Handler::GetSystemTimeSince2000() const {
