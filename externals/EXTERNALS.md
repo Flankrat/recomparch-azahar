@@ -1,6 +1,7 @@
 # Libraries
 
-Each is a submodule at the commit Azahar 47578f8e uses, unchanged, from the address given. Two small ones are in this repository.
+Each is a submodule at the commit Azahar 47578f8e uses (robin-map: at a release of its own, see its row), unchanged, from the address
+given. Two small ones are in this repository.
 
 | Library | Licence | Used for | From |
 |---|---|---|---|
@@ -14,7 +15,7 @@ Each is a submodule at the commit Azahar 47578f8e uses, unchanged, from the addr
 | microtar | MIT | archives | https://github.com/azahar-emu/microtar at 5c8004c333ee |
 | nihstro | BSD-3-Clause | the graphics chip's shader instructions | https://github.com/neobrain/nihstro at f4d8659decbf |
 | oaknut | MIT | shader compiler on ARM64 | https://github.com/merryhime/oaknut at 6b1d57ea7ed4 |
-| robin-map | MIT | tables | https://github.com/Tessil/robin-map at 188c45569cc2; v1.3.0; Azahar gets it by way of Dynarmic, which isn't here |
+| robin-map | MIT | tables | https://github.com/Tessil/robin-map at 188c45569cc2 (v1.3.0), not the commit Azahar uses: there it comes with Dynarmic (a4660158) at 054ec5ad, and Dynarmic isn't here |
 | sirit | BSD-3-Clause | shaders | https://github.com/azahar-emu/sirit at 37d49d2aa4c0; Vulkan only |
 | soundtouch | LGPL-2.1-or-later | stretching sound | https://github.com/azahar-emu/soundtouch at 9ef8458d8561 |
 | spirv-headers | MIT | shaders | https://github.com/KhronosGroup/SPIRV-Headers at aa6cef192b8e; Vulkan only |
@@ -25,7 +26,7 @@ Each is a submodule at the commit Azahar 47578f8e uses, unchanged, from the addr
 | xbyak | BSD-3-Clause | shader compiler on x86-64 | https://github.com/herumi/xbyak at 0d67fd153001 |
 | xxHash | BSD-2-Clause | checksums | https://github.com/Cyan4973/xxHash at e626a72bc232; only the library file is built |
 | zstd | BSD-3-Clause (offered as an alternative to GPL-2.0) | compression | https://github.com/facebook/zstd at f8745da6ff1a |
-| json (json.hpp) | MIT | settings of texture packs | in Azahar's repository |
+| json (json.hpp) 3.11.2 | MIT, Copyright (c) 2013-2022 Niels Lohmann; full text: `misc/licenses/mit-json.txt` | settings of texture packs | in Azahar's repository; https://github.com/nlohmann/json |
 | microprofile | public domain (Unlicense) | time measurements, switched off | in Azahar's repository |
 
 Not here although Azahar uses them: cryptopp, libressl, cpp-jwt and httplib (encryption and web access are left out), Dynarmic
@@ -34,4 +35,6 @@ Not here although Azahar uses them: cryptopp, libressl, cpp-jwt and httplib (enc
 ## Code of others inside src
 Each file keeps its notice. bloc97 (Anime4K, MIT) and BreadFish64 (MIT): texture filters; CityHash (MIT): `common/cityhash.*`; Boost
 (BSL-1.0, `misc/licenses/bsl-1.0.txt`): parts of `common/serialization` and `common/static_lru_cache.h`; Pixellizer (MIT): a picture
-filter; PPSSPP, Dolphin and yuzu (GPL-2.0-or-later): named in the files that come from them.
+filter; PPSSPP, Dolphin and yuzu (GPL-2.0-or-later): named in the files that come from them. `common/expected.h` (yuzu) is based on
+TartanLlama's expected (CC0, https://github.com/TartanLlama/expected). The first region of each country in `service/cfg/cfg.cpp` is
+based on the lists of PKHeX (GPL-3.0, https://github.com/kwsch/PKHeX).
