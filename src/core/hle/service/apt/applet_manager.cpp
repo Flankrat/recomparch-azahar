@@ -3,6 +3,7 @@
 // Refer to the LICENSE.txt file included.
 // Changed for RecompArch, December 2026: an include added that came in with the title manager.
 // Changed for RecompArch, December 2026: a remark.
+// Changed for RecompArch, December 2026: asking for a part of the console that is missing ends the program.
 
 #include "common/archives.h"
 #include "common/file_util.h"
@@ -22,6 +23,7 @@
 #include "core/hle/service/gsp/gsp_gpu.h"
 #include "core/hle/service/hid/hid.h"
 #include "core/loader/loader.h"
+#include "core/recomparch/missing_part.h"
 #include "video_core/utils.h"
 
 SERVICE_CONSTRUCT_IMPL(Service::APT::AppletManager)
@@ -120,7 +122,9 @@ u64 GetTitleIdForApplet(AppletId id, u32 region_value) {
                                 return data.applet_ids[0] == id || data.applet_ids[1] == id;
                             });
 
-    ASSERT_MSG(itr != applet_titleids.end(), "Unknown applet id 0x{:#05X}", id);
+    if (itr == applet_titleids.end()) {
+        return 0; // (no title has this number: it isn't there)
+    }
 
     auto n3ds_title_id = itr->n3ds_title_ids[region_value];
     if (n3ds_title_id != 0 && Settings::values.is_new_3ds.GetValue()) {
@@ -886,6 +890,10 @@ Result AppletManager::StartSystemApplet(AppletId applet_id, std::shared_ptr<Kern
             NS::LaunchTitle(system, FS::MediaType::NAND,
                             GetTitleIdForApplet(applet_id, cfg->GetRegionValue(is_setup)));
         if (!process) {
+            // The caller now waits until the applet is there and takes over the picture, whatever
+            // is returned here: for ever.
+            RecompArch::TellMissingPart({.applet_id = static_cast<u32>(applet_id)});
+            system.RequestShutdown();
             // TODO: Find the right error code.
             return {ErrorDescription::NotFound, ErrorModule::Applet, ErrorSummary::NotSupported,
                     ErrorLevel::Permanent};
@@ -1627,6 +1635,8 @@ void AppletManager::EnsureHomeMenuLoaded() {
     if (!process) {
         LOG_WARNING(Service_APT,
                     "The Home Menu failed to launch, application jumping will not work.");
+        RecompArch::TellMissingPart({.applet_id = static_cast<u32>(AppletId::HomeMenu)});
+        system.RequestShutdown();
     }
 }
 

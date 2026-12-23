@@ -1,11 +1,13 @@
 // Copyright 2017-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
+// Changed for RecompArch, December 2026: jumping to a title that is missing ends the program.
 
 #include "core/core.h"
 #include "core/hle/service/am/am.h"
 #include "core/hle/service/apt/ns.h"
 #include "core/loader/loader.h"
+#include "core/recomparch/missing_part.h"
 
 namespace Service::NS {
 
@@ -78,6 +80,13 @@ void RebootToTitle(Core::System& system, FS::MediaType media_type, u64 title_id,
     }
 
     if (new_path.empty() || !FileUtil::Exists(new_path)) {
+        u64 current_id{};
+        if (system.GetAppLoader().ReadProgramId(current_id) != Loader::ResultStatus::Success ||
+            current_id != title_id) {
+            RecompArch::TellMissingPart({.title_id = title_id});
+            system.RequestShutdown();
+            return;
+        }
         // TODO: This can happen if the requested title is not installed. Need a way to find
         // non-installed titles in the game list.
         LOG_CRITICAL(Service_APT,
