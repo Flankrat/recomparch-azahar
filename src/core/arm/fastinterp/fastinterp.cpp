@@ -1,7 +1,7 @@
 // Copyright 2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
-// Changed for RecompArch, December 2026: Run() can be told where to stop (SetStopCheck).
+// Changed for RecompArch, December 2026: Run() can be told where to stop (SetStopCheck); ASX and SAX parallel instructions added, UHSUB8 mended.
 
 #include <bit>
 #include <cmath>
@@ -313,6 +313,20 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
         HANDLER(Uhsub16),
         HANDLER(Uhadd8),
         HANDLER(Uhsub8),
+
+        // Parallel add/sub with exchange (RecompArch)
+        HANDLER(Sasx),
+        HANDLER(Ssax),
+        HANDLER(Qasx),
+        HANDLER(Qsax),
+        HANDLER(Shasx),
+        HANDLER(Shsax),
+        HANDLER(Uasx),
+        HANDLER(Usax),
+        HANDLER(Uqasx),
+        HANDLER(Uqsax),
+        HANDLER(Uhasx),
+        HANDLER(Uhsax),
 
         // Extend with Add
         HANDLER(Sxtab),

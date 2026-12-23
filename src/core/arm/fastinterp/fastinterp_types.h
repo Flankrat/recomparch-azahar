@@ -1,6 +1,7 @@
 // Copyright 2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
+// Changed for RecompArch, December 2026: ASX and SAX parallel instructions added, UHSUB8 mended.
 
 #pragma once
 
@@ -147,6 +148,20 @@ enum class Opcode : u16 {
     Uhsub16,
     Uhadd8,
     Uhsub8,
+
+    // Parallel add/sub with exchange (RecompArch)
+    Sasx,
+    Ssax,
+    Qasx,
+    Qsax,
+    Shasx,
+    Shsax,
+    Uasx,
+    Usax,
+    Uqasx,
+    Uqsax,
+    Uhasx,
+    Uhsax,
 
     // Extend with Add
     Sxtab,

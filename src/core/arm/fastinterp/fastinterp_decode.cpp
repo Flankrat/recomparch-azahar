@@ -1,6 +1,7 @@
 // Copyright 2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
+// Changed for RecompArch, December 2026: ASX and SAX parallel instructions added, UHSUB8 mended.
 
 // FastInterp decode: raw ARM/Thumb16/Thumb32 instructions -> DecodedInst.
 
@@ -942,6 +943,18 @@ bool ARM_FastInterp::ReadsPcAsSource(const DecodedInst& inst) {
     case Opcode::Uhsub16:
     case Opcode::Uhadd8:
     case Opcode::Uhsub8:
+    case Opcode::Sasx:
+    case Opcode::Ssax:
+    case Opcode::Qasx:
+    case Opcode::Qsax:
+    case Opcode::Shasx:
+    case Opcode::Shsax:
+    case Opcode::Uasx:
+    case Opcode::Usax:
+    case Opcode::Uqasx:
+    case Opcode::Uqsax:
+    case Opcode::Uhasx:
+    case Opcode::Uhsax:
     case Opcode::Sel:
     case Opcode::Pkhbt:
     case Opcode::Pkhtb:
@@ -2190,6 +2203,12 @@ static void DecodeArmMediaOrLoadStoreReg(u32 inst, DecodedInst& out) {
             case 0:
                 out.opcode = Opcode::Sadd16;
                 return;
+            case 1:
+                out.opcode = Opcode::Sasx;
+                return;
+            case 2:
+                out.opcode = Opcode::Ssax;
+                return;
             case 3:
                 out.opcode = Opcode::Ssub16;
                 return;
@@ -2205,6 +2224,12 @@ static void DecodeArmMediaOrLoadStoreReg(u32 inst, DecodedInst& out) {
             switch (op) {
             case 0:
                 out.opcode = Opcode::Qadd16;
+                return;
+            case 1:
+                out.opcode = Opcode::Qasx;
+                return;
+            case 2:
+                out.opcode = Opcode::Qsax;
                 return;
             case 3:
                 out.opcode = Opcode::Qsub16;
@@ -2222,6 +2247,12 @@ static void DecodeArmMediaOrLoadStoreReg(u32 inst, DecodedInst& out) {
             case 0:
                 out.opcode = Opcode::Shadd16;
                 return;
+            case 1:
+                out.opcode = Opcode::Shasx;
+                return;
+            case 2:
+                out.opcode = Opcode::Shsax;
+                return;
             case 3:
                 out.opcode = Opcode::Shsub16;
                 return;
@@ -2237,6 +2268,12 @@ static void DecodeArmMediaOrLoadStoreReg(u32 inst, DecodedInst& out) {
             switch (op) {
             case 0:
                 out.opcode = Opcode::Uadd16;
+                return;
+            case 1:
+                out.opcode = Opcode::Uasx;
+                return;
+            case 2:
+                out.opcode = Opcode::Usax;
                 return;
             case 3:
                 out.opcode = Opcode::Usub16;
@@ -2254,6 +2291,12 @@ static void DecodeArmMediaOrLoadStoreReg(u32 inst, DecodedInst& out) {
             case 0:
                 out.opcode = Opcode::Uqadd16;
                 return;
+            case 1:
+                out.opcode = Opcode::Uqasx;
+                return;
+            case 2:
+                out.opcode = Opcode::Uqsax;
+                return;
             case 3:
                 out.opcode = Opcode::Uqsub16;
                 return;
@@ -2270,6 +2313,12 @@ static void DecodeArmMediaOrLoadStoreReg(u32 inst, DecodedInst& out) {
             case 0:
                 out.opcode = Opcode::Uhadd16;
                 return;
+            case 1:
+                out.opcode = Opcode::Uhasx;
+                return;
+            case 2:
+                out.opcode = Opcode::Uhsax;
+                return;
             case 3:
                 out.opcode = Opcode::Uhsub16;
                 return;
@@ -2282,7 +2331,7 @@ static void DecodeArmMediaOrLoadStoreReg(u32 inst, DecodedInst& out) {
             }
             break;
         }
-        // ASX/SAX variants (op 1,2,5,6) not yet implemented
+        // (op 5 and 6 are no instructions)
     }
 
     // Bit field operations: bits[27:25]=011, bits[24]=1

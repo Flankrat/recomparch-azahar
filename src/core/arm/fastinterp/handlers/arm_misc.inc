@@ -1,6 +1,7 @@
 // Copyright 2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
+// Changed for RecompArch, December 2026: ASX and SAX parallel instructions added, UHSUB8 mended.
 
 // ARM Miscellaneous handlers: Clz, Swi, Mrs, Msr, sign/zero extend (Sxtb,
 //     Sxth, Uxtb, Uxth), byte reverse (Rev, Rev16, Revsh), saturating add/sub
@@ -593,6 +594,85 @@ handle_Shsub8: {
     ADVANCE_AND_DISPATCH();
 }
 
+// RecompArch: parallel add/subtract with exchange. LO and HI are the operations of the lower and the upper half:
+// the halves of Rm change places before them. END is done to each half's exact result (x), GE to the flags.
+#define PARALLEL_EXCHANGE(TYPE, LO, HI, END, GE)                                                   \
+    CHECK_COND();                                                                                  \
+    const u32 rn = state_.regs[inst->dp.rn];                                                       \
+    const u32 rm = state_.regs[inst->dp.rm];                                                       \
+    s32 lo = s32{static_cast<TYPE>(rn)} LO s32{static_cast<TYPE>(rm >> 16)};                       \
+    s32 hi = s32{static_cast<TYPE>(rn >> 16)} HI s32{static_cast<TYPE>(rm)};                       \
+    GE;                                                                                            \
+    for (s32* half : {&lo, &hi}) {                                                                 \
+        s32& x = *half;                                                                            \
+        END;                                                                                       \
+    }                                                                                              \
+    state_.regs[inst->rd] = static_cast<u32>(static_cast<u16>(lo)) |                               \
+                            (static_cast<u32>(static_cast<u16>(hi)) << 16);                        \
+    ADVANCE_AND_DISPATCH();
+
+handle_Sasx: {
+    PARALLEL_EXCHANGE(s16, -, +, (void)x,
+                      SET_GE((lo >= 0 ? 0x3 : 0) | (hi >= 0 ? 0xC : 0)))
+}
+
+handle_Ssax: {
+    PARALLEL_EXCHANGE(s16, +, -, (void)x,
+                      SET_GE((lo >= 0 ? 0x3 : 0) | (hi >= 0 ? 0xC : 0)))
+}
+
+handle_Qasx: {
+    PARALLEL_EXCHANGE(s16, -, +, x = std::clamp(x, -32768, 32767),
+                      (void)0)
+}
+
+handle_Qsax: {
+    PARALLEL_EXCHANGE(s16, +, -, x = std::clamp(x, -32768, 32767),
+                      (void)0)
+}
+
+handle_Shasx: {
+    PARALLEL_EXCHANGE(s16, -, +, x >>= 1,
+                      (void)0)
+}
+
+handle_Shsax: {
+    PARALLEL_EXCHANGE(s16, +, -, x >>= 1,
+                      (void)0)
+}
+
+handle_Uasx: {
+    PARALLEL_EXCHANGE(u16, -, +, (void)x,
+                      SET_GE((lo >= 0 ? 0x3 : 0) | (hi >= 0x10000 ? 0xC : 0)))
+}
+
+handle_Usax: {
+    PARALLEL_EXCHANGE(u16, +, -, (void)x,
+                      SET_GE((lo >= 0x10000 ? 0x3 : 0) | (hi >= 0 ? 0xC : 0)))
+}
+
+handle_Uqasx: {
+    PARALLEL_EXCHANGE(u16, -, +, x = std::clamp(x, 0, 65535),
+                      (void)0)
+}
+
+handle_Uqsax: {
+    PARALLEL_EXCHANGE(u16, +, -, x = std::clamp(x, 0, 65535),
+                      (void)0)
+}
+
+handle_Uhasx: {
+    PARALLEL_EXCHANGE(u16, -, +, x >>= 1,
+                      (void)0)
+}
+
+handle_Uhsax: {
+    PARALLEL_EXCHANGE(u16, +, -, x >>= 1,
+                      (void)0)
+}
+
+#undef PARALLEL_EXCHANGE
+
 // Unsigned halving parallel operations
 handle_Uhadd16: {
     CHECK_COND();
@@ -636,7 +716,7 @@ handle_Uhsub8: {
     for (int i = 0; i < 4; i++) {
         u32 a = (rn >> (i * 8)) & 0xFF;
         u32 b = (rm >> (i * 8)) & 0xFF;
-        result |= (((a - b) >> 1) << (i * 8));
+        result |= ((((a - b) >> 1) & 0xFF) << (i * 8)); // (a borrow must not reach the other bytes)
     }
     state_.regs[inst->rd] = result;
     ADVANCE_AND_DISPATCH();
