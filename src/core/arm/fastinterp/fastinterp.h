@@ -1,7 +1,7 @@
 // Copyright 2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
-// Changed for RecompArch, December 2026: Run() can be told where to stop (SetStopCheck).
+// Changed for RecompArch, December 2026: Run() can be told where to stop (SetStopCheck); its LDREX reservation can be read and set (GetExclusive, SetExclusive).
 
 #pragma once
 
@@ -166,6 +166,21 @@ public:
     void SetStopCheck(StopCheck stop, void* who) {
         stop_check_ = stop;
         stop_who_ = who;
+    }
+
+    /// RecompArch: the LDREX reservation, read and set when compiled code takes the thread over or gives it
+    /// back, so an LDREX ... STREX with a change of hands inside it still works.
+    struct Reservation {
+        u32 addr = 0;
+        u64 value = 0;
+        u8 size = 0;
+        bool valid = false;
+    };
+    Reservation GetExclusive() const {
+        return {exclusive_.addr, exclusive_.value, exclusive_.size, exclusive_.valid};
+    }
+    void SetExclusive(const Reservation& r) {
+        exclusive_ = {r.addr, r.value, r.size, r.valid};
     }
 
 private:
