@@ -19,6 +19,10 @@ Thanks to the authors of Azahar, Citra, and of Dolphin and yuzu, whose work part
 - The network. A program sees a console without a connection, and nothing here opens a socket for it. The program that uses this library
   can allow it (`src/core/recomparch/network_access.h`).
 
+## What is added
+- A program's saves are written beside the old ones and take their place when they are whole, so that none is lost when the program that
+  uses this library ends at a bad moment. It switches that on (`src/core/recomparch/saving.h`).
+
 ## What is still in, but can't be used
 - "Artic": a client that reads a program from a real console over the network. Nothing here starts it.
 

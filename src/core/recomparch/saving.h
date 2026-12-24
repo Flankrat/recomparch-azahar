@@ -4,30 +4,95 @@
 
 #pragma once
 
+#include <chrono>
+#include <functional>
+#include <memory>
+#include <string>
+#include "common/common_types.h"
+
+namespace FileUtil {
+class IOFile;
+struct FSTEntry;
+} // namespace FileUtil
+
+/// What a program writes to the memory card or into its save is never open half-written under its own name. While a
+/// file is written, the bytes go to another file in a folder of ours. When the program has closed it, that one takes
+/// the old one's place in a single step. So the old or the new file is there, whole, if the power goes at any moment.
+/// The program itself sees its files as it has left them. All paths here are paths of the PC.
+///
+/// - A finished file goes to its place when the program has changed nothing for 300 ms, so that the files of one save go
+///   together, and a program that saves again and again doesn't wait for the disk each time; at the latest after a second.
+/// - A deleted file is deleted a second later, if the program hasn't made it anew. A new file that nothing is written
+///   into waits as long. Both are the first half of a save, perhaps.
+/// - A file that stays open is put in its place every three seconds while it changes; one that was begun from nothing
+///   only after ten, because it is more likely to be a long save.
+///
+/// Times in which the program could have done something are the console's (ConsoleTime): they stand still in a pause and
+/// are longer on a slow computer.
+///
+/// Without StartSaves all this is switched off, and files are written where they are.
 namespace RecompArch {
 
-/// Whether a program is in the middle of saving: it has a file open for writing, or has just made or
-/// deleted one and not written another since. Who switches the console off waits for "no", so that no
-/// save is cut short. After 300 ms without a write it is "no" in any case: some programs keep a file open.
-[[nodiscard]] bool IsSaving();
+/// folder: for the unfinished files, on the same disk as the saves; what a run before has left there is deleted.
+/// trouble: called (from any thread) with a sentence for the player when a save can't be written.
+void StartSaves(const std::string& folder, std::function<void(const std::string&)> trouble);
 
-/// A file that is open for writing, from its opening to its closing (FileSys::DiskFile has one)
+/// When the program doesn't run any more, before the console is switched off. stopped: the player ended it (else it
+/// ended by itself, and everything is as it wanted it). What is finished goes to its place; what a stopped program had
+/// only begun is thrown away. Whatever is written later doesn't count.
+void EndSaves(bool stopped);
+
+/// How long the console has run, now and then; from the first call after StartSaves on it is the console's time that
+/// counts, before that the computer's. A smaller number than the last one: the console has started again.
+void ConsoleTime(std::chrono::microseconds time);
+
+/// Whether the program is in the middle of a file
+[[nodiscard]] bool IsSaving();
+/// Whether the console may be switched off now that the player wants it since `waited`: not in the middle of a file, for
+/// two seconds at most, and not between the files of one save, that is until 400 ms after the last change, for 1.2 s at
+/// most (a program that saves all the time stops between two files then)
+[[nodiscard]] bool MayStop(std::chrono::steady_clock::duration waited);
+
+enum class FileState { OnDisk, Gone, Unfinished };
+/// Gone: the program has deleted it, although it may still be there. OnDisk: as the disk says, there or not.
+[[nodiscard]] FileState LookAtFile(const std::string& path);
+/// The file as the program has left it, for reading
+[[nodiscard]] FileUtil::IOFile OpenForReading(const std::string& path);
+
+bool MakeFile(const std::string& path, u64 size);
+bool RemoveFile(const std::string& path);
+bool RenameFile(const std::string& from, const std::string& to);
+/// A small file that is written in one go, at once
+bool WriteWhole(const std::string& path, const void* data, std::size_t size);
+/// Before something is done to a whole folder: everything in it takes its place now
+void FinishFolder(const std::string& folder);
+/// A folder's list as the program must see it
+void CorrectList(const std::string& folder, FileUtil::FSTEntry& list);
+
+struct UnfinishedFile;
+
+/// One opening of a file by the program (FileSys::DiskFile has one)
 class FileInWriting {
 public:
-    explicit FileInWriting(bool writing);
+    explicit FileInWriting(std::string path);
     FileInWriting(const FileInWriting&) = delete;
     FileInWriting& operator=(const FileInWriting&) = delete;
     ~FileInWriting();
-    void Written() const;
+
+    /// Before each change: from the first one on, file is another file, that may be written to. keep: with what is in
+    /// it so far. False: it can't be made (the disk is full), or the program has deleted the file.
+    bool Begin(std::unique_ptr<FileUtil::IOFile>& file, bool keep);
+    /// After each change; right: whether all of it was written
+    void Written(bool right);
+    /// Before each reading: another opening may have written to the file since
+    void Follow(std::unique_ptr<FileUtil::IOFile>& file);
+    /// After the file was closed
     void Closed();
 
 private:
-    bool open;
+    std::string path;
+    std::shared_ptr<UnfinishedFile> unfinished;
+    u64 seen;
 };
-
-/// A file was made empty or deleted: the first half of a save, perhaps
-void SaveBegun();
-/// A file has got its final name: the end of one
-void SaveEnded();
 
 } // namespace RecompArch

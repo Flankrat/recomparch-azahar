@@ -1,6 +1,7 @@
 // Copyright 2016-2024 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
+// Changed for RecompArch, December 2026: files are written beside the old ones, which stay whole until then (core/recomparch/saving.h).
 
 #include "common/archives.h"
 #include "common/file_util.h"
@@ -8,6 +9,7 @@
 #include "core/file_sys/errors.h"
 #include "core/file_sys/path_parser.h"
 #include "core/file_sys/savedata_archive.h"
+#include "core/recomparch/saving.h"
 
 namespace FileSys {
 
@@ -77,21 +79,21 @@ ResultVal<std::unique_ptr<FileBackend>> SaveDataArchive::OpenFile(const Path& pa
             return ResultFileNotFound;
         } else {
             // Create the file
-            FileUtil::CreateEmptyFile(full_path);
+            RecompArch::MakeFile(full_path, 0);
         }
         break;
     case PathParser::FileFound:
         break; // Expected 'success' case
     }
 
-    FileUtil::IOFile file(full_path, mode.write_flag ? "r+b" : "rb");
+    FileUtil::IOFile file = RecompArch::OpenForReading(full_path);
     if (!file.IsOpen()) {
         LOG_CRITICAL(Service_FS, "(unreachable) Unknown error opening {}", full_path);
         return ResultFileNotFound;
     }
 
     std::unique_ptr<DelayGenerator> delay_generator = std::make_unique<SaveDataDelayGenerator>();
-    return std::make_unique<DiskFile>(std::move(file), mode, std::move(delay_generator));
+    return std::make_unique<DiskFile>(full_path, std::move(file), mode, std::move(delay_generator));
 }
 
 Result SaveDataArchive::DeleteFile(const Path& path) const {
@@ -120,7 +122,7 @@ Result SaveDataArchive::DeleteFile(const Path& path) const {
         break; // Expected 'success' case
     }
 
-    if (FileUtil::Delete(full_path)) {
+    if (RecompArch::RemoveFile(full_path)) {
         return ResultSuccess;
     }
 
@@ -147,7 +149,7 @@ Result SaveDataArchive::RenameFile(const Path& src_path, const Path& dest_path) 
     const auto src_path_full = path_parser_src.BuildHostPath(mount_point);
     const auto dest_path_full = path_parser_dest.BuildHostPath(mount_point);
 
-    if (FileUtil::Rename(src_path_full, dest_path_full)) {
+    if (RecompArch::RenameFile(src_path_full, dest_path_full)) {
         return ResultSuccess;
     }
 
@@ -187,6 +189,7 @@ static Result DeleteDirectoryHelper(const Path& path, const std::string& mount_p
         break; // Expected 'success' case
     }
 
+    RecompArch::FinishFolder(full_path);
     if (deleter(full_path)) {
         return ResultSuccess;
     }
@@ -234,7 +237,7 @@ Result SaveDataArchive::CreateFile(const FileSys::Path& path, u64 size, u32 attr
 
     if (size == 0) {
         if (allow_zero_size_create) {
-            FileUtil::CreateEmptyFile(full_path);
+            RecompArch::MakeFile(full_path, 0);
             return ResultSuccess;
         } else {
             LOG_DEBUG(Service_FS, "Zero-size file is not supported");
@@ -242,10 +245,7 @@ Result SaveDataArchive::CreateFile(const FileSys::Path& path, u64 size, u32 attr
         }
     }
 
-    FileUtil::IOFile file(full_path, "wb");
-    // Creates a sparse file (or a normal file on filesystems without the concept of sparse files)
-    // We do this by seeking to the right size, then writing a single null byte.
-    if (file.Seek(size - 1, SEEK_SET) && file.WriteBytes("", 1) == 1) {
+    if (RecompArch::MakeFile(full_path, size)) {
         return ResultSuccess;
     }
 
@@ -310,6 +310,8 @@ Result SaveDataArchive::RenameDirectory(const Path& src_path, const Path& dest_p
     const auto src_path_full = path_parser_src.BuildHostPath(mount_point);
     const auto dest_path_full = path_parser_dest.BuildHostPath(mount_point);
 
+    RecompArch::FinishFolder(src_path_full);
+    RecompArch::FinishFolder(dest_path_full);
     if (FileUtil::Rename(src_path_full, dest_path_full)) {
         return ResultSuccess;
     }

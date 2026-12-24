@@ -1,7 +1,7 @@
 // Copyright 2014-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
-// Changed for RecompArch, December 2026: tells whether a program is in the middle of saving (core/recomparch/saving.h).
+// Changed for RecompArch, December 2026: files are written beside the old ones, which stay whole until then (core/recomparch/saving.h).
 
 #include <algorithm>
 #include <cstddef>
@@ -20,7 +20,6 @@
 #include "core/file_sys/archive_ncch.h"
 #include "core/file_sys/archive_other_savedata.h"
 #include "core/file_sys/archive_savedata.h"
-#include "core/recomparch/saving.h"
 #include "core/file_sys/archive_sdmc.h"
 #include "core/file_sys/archive_sdmcwriteonly.h"
 #include "core/file_sys/archive_selfncch.h"
@@ -29,6 +28,7 @@
 #include "core/file_sys/errors.h"
 #include "core/file_sys/file_backend.h"
 #include "core/hle/result.h"
+#include "core/recomparch/saving.h"
 #include "core/hle/service/fs/archive.h"
 
 namespace Service::FS {
@@ -134,7 +134,6 @@ Result ArchiveManager::DeleteFileFromArchive(ArchiveHandle archive_handle,
     if (archive == nullptr)
         return FileSys::ResultInvalidArchiveHandle;
 
-    RecompArch::SaveBegun();
     return archive->DeleteFile(path);
 }
 
@@ -148,9 +147,7 @@ Result ArchiveManager::RenameFileBetweenArchives(ArchiveHandle src_archive_handl
         return FileSys::ResultInvalidArchiveHandle;
 
     if (src_archive == dest_archive) {
-        const Result renamed = src_archive->RenameFile(src_path, dest_path);
-        RecompArch::SaveEnded();
-        return renamed;
+        return src_archive->RenameFile(src_path, dest_path);
     } else {
         // TODO: Implement renaming across archives
         return UnimplementedFunction(ErrorModule::FS);
@@ -181,7 +178,6 @@ Result ArchiveManager::CreateFileInArchive(ArchiveHandle archive_handle, const F
     if (archive == nullptr)
         return FileSys::ResultInvalidArchiveHandle;
 
-    RecompArch::SaveBegun();
     return archive->CreateFile(path, file_size, attributes);
 }
 
@@ -303,6 +299,7 @@ Result ArchiveManager::DeleteSystemSaveData(u32 high, u32 low) {
     const std::string& nand_directory = FileUtil::GetUserPath(FileUtil::UserPath::NANDDir);
     const std::string base_path = FileSys::GetSystemSaveDataContainerPath(nand_directory);
     const std::string systemsavedata_path = FileSys::GetSystemSaveDataPath(base_path, path);
+    RecompArch::FinishFolder(systemsavedata_path);
     if (!FileUtil::DeleteDirRecursively(systemsavedata_path)) {
         return ResultUnknown; // TODO(Subv): Find the right error code
     }

@@ -1,6 +1,7 @@
 // Copyright 2014-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
+// Changed for RecompArch, December 2026: GetResourceLimitCurrentValues checks the numbers it gets.
 
 #include <algorithm>
 #include <array>
@@ -1213,8 +1214,9 @@ Result SVC::GetResourceLimitCurrentValues(VAddr values, Handle resource_limit_ha
     R_UNLESS(resource_limit, ResultInvalidHandle);
 
     for (u32 i = 0; i < name_count; ++i) {
-        const u32 name = memory.Read32(names + i * sizeof(u32));
-        const s64 value = resource_limit->GetCurrentValue(static_cast<ResourceLimitType>(name));
+        const auto name = static_cast<ResourceLimitType>(memory.Read32(names + i * sizeof(u32)));
+        R_UNLESS(name < ResourceLimitType::Max, ResultInvalidEnumValue);
+        const s64 value = resource_limit->GetCurrentValue(name);
         memory.Write64(values + i * sizeof(u64), value);
     }
 

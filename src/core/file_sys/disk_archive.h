@@ -1,7 +1,7 @@
 // Copyright 2014-2025 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
-// Changed for RecompArch, December 2026: tells whether a program is in the middle of saving (core/recomparch/saving.h).
+// Changed for RecompArch, December 2026: files are written beside the old ones, which stay whole until then (core/recomparch/saving.h).
 
 #pragma once
 
@@ -24,9 +24,10 @@ namespace FileSys {
 
 class DiskFile : public FileBackend {
 public:
-    DiskFile(FileUtil::IOFile&& file_, const Mode& mode_,
+    /// file_: open for reading; the first change makes it another one (RecompArch::FileInWriting)
+    DiskFile(const std::string& path, FileUtil::IOFile&& file_, const Mode& mode_,
              std::unique_ptr<DelayGenerator> delay_generator_)
-        : file(new FileUtil::IOFile(std::move(file_))), writing(mode_.write_flag != 0) {
+        : file(new FileUtil::IOFile(std::move(file_))), writing(path) {
         delay_generator = std::move(delay_generator_);
         mode.hex = mode_.hex;
     }
@@ -44,10 +45,10 @@ public:
 
 protected:
     Mode mode;
-    std::unique_ptr<FileUtil::IOFile> file;
-    RecompArch::FileInWriting writing;
+    mutable std::unique_ptr<FileUtil::IOFile> file;
+    mutable RecompArch::FileInWriting writing;
 
-    DiskFile() : writing(false) {}
+    DiskFile() : writing("") {}
 
 private:
     template <class Archive>

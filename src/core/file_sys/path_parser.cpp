@@ -1,12 +1,14 @@
 // Copyright 2016 Citra Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
+// Changed for RecompArch, December 2026: knows files that aren't in their place yet (core/recomparch/saving.h).
 
 #include <algorithm>
 #include <set>
 #include "common/file_util.h"
 #include "common/string_util.h"
 #include "core/file_sys/path_parser.h"
+#include "core/recomparch/saving.h"
 
 namespace FileSys {
 
@@ -78,6 +80,8 @@ PathParser::HostStatus PathParser::GetHostStatus(std::string_view mount_point) c
     }
 
     path += "/" + path_sequence.back();
+    if (const auto state = RecompArch::LookAtFile(path); state != RecompArch::FileState::OnDisk)
+        return state == RecompArch::FileState::Gone ? NotFound : FileFound;
     if (!FileUtil::Exists(path))
         return NotFound;
     if (FileUtil::IsDirectory(path))

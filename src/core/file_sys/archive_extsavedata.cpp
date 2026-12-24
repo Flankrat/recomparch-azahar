@@ -1,6 +1,7 @@
 // Copyright 2014-2025 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
+// Changed for RecompArch, December 2026: files are written beside the old ones, which stay whole until then (core/recomparch/saving.h).
 
 #include <algorithm>
 #include <memory>
@@ -15,6 +16,7 @@
 #include "core/file_sys/disk_archive.h"
 #include "core/file_sys/errors.h"
 #include "core/file_sys/path_parser.h"
+#include "core/recomparch/saving.h"
 #include "core/file_sys/savedata_archive.h"
 #include "core/hle/service/fs/archive.h"
 
@@ -28,9 +30,9 @@ namespace FileSys {
  */
 class FixSizeDiskFile : public DiskFile {
 public:
-    FixSizeDiskFile(FileUtil::IOFile&& file, const Mode& mode,
+    FixSizeDiskFile(const std::string& path, FileUtil::IOFile&& file, const Mode& mode,
                     std::unique_ptr<DelayGenerator> delay_generator_)
-        : DiskFile(std::move(file), mode, std::move(delay_generator_)) {
+        : DiskFile(path, std::move(file), mode, std::move(delay_generator_)) {
         size = GetSize();
     }
 
@@ -149,7 +151,7 @@ public:
             break; // Expected 'success' case
         }
 
-        FileUtil::IOFile file(full_path, "r+b");
+        FileUtil::IOFile file = RecompArch::OpenForReading(full_path);
         if (!file.IsOpen()) {
             LOG_CRITICAL(Service_FS, "(unreachable) Unknown error opening {}", full_path);
             return ResultFileNotFound;
@@ -159,7 +161,7 @@ public:
         rwmode.write_flag.Assign(1);
         rwmode.read_flag.Assign(1);
         auto delay_generator = std::make_unique<ExtSaveDataDelayGenerator>();
-        return std::make_unique<FixSizeDiskFile>(std::move(file), rwmode,
+        return std::make_unique<FixSizeDiskFile>(full_path, std::move(file), rwmode,
                                                  std::move(delay_generator));
     }
 
@@ -333,19 +335,14 @@ Result ArchiveFactory_ExtSaveData::FormatAsExtData(const Path& path,
 
         // Write the format metadata
         std::string metadata_path = GetExtSaveDataPath(mount_point, corrected_path) + "metadata";
-        FileUtil::IOFile file(metadata_path, "wb");
-
-        if (!file.IsOpen()) {
+        if (!RecompArch::WriteWhole(metadata_path, &format_info, sizeof(format_info))) {
             // TODO(Subv): Find the correct error code
             return ResultUnknown;
         }
 
-        file.WriteBytes(&format_info, sizeof(format_info));
-
         if (icon.has_value()) {
-            FileUtil::IOFile icon_file(FileSys::GetExtSaveDataPath(GetMountPoint(), path) + "icon",
-                                       "wb");
-            icon_file.WriteBytes(icon->data(), icon->size());
+            RecompArch::WriteWhole(FileSys::GetExtSaveDataPath(GetMountPoint(), path) + "icon",
+                                   icon->data(), icon->size());
         }
         return ResultSuccess;
     }
@@ -385,6 +382,7 @@ Result ArchiveFactory_ExtSaveData::DeleteExtData(Service::FS::MediaType media_ty
         std::string base_path = FileSys::GetExtDataContainerPath(
             media_type_directory, media_type == Service::FS::MediaType::NAND);
         std::string extsavedata_path = FileSys::GetExtSaveDataPath(base_path, path);
+        RecompArch::FinishFolder(extsavedata_path);
         if (FileUtil::Exists(extsavedata_path) && !FileUtil::DeleteDirRecursively(extsavedata_path))
             return ResultUnknown; // TODO(Subv): Find the right error code
         return ResultSuccess;

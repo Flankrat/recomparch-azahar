@@ -1,7 +1,7 @@
 // Copyright 2014-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
-// Changed for RecompArch, December 2026: updates from installed packages, bundles of packages and the list of system titles taken out.
+// Changed for RecompArch, December 2026: updates from installed packages, bundles of packages and the list of system titles taken out; a last page that is shorter than a page is filled with zeros.
 
 #include <algorithm>
 #include <cstring>
@@ -160,6 +160,8 @@ ResultStatus AppLoader_NCCH::LoadExec(std::shared_ptr<Kernel::Process>& process)
             overlay_ncch->exheader_header.codeset_info.data.num_max_pages *
                 Memory::CITRA_PAGE_SIZE +
             bss_page_size;
+        // Whole pages of all three segments are copied into the program's memory: the file's last page may be shorter
+        code.resize(std::max<std::size_t>(code.size(), codeset->DataSegment().offset + codeset->DataSegment().size), 0);
 
         // Apply patches now that the entire codeset (including .bss) has been allocated
         const ResultStatus patch_result = overlay_ncch->ApplyCodePatch(code);

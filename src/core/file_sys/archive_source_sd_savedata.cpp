@@ -1,6 +1,7 @@
 // Copyright 2014-2024 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
+// Changed for RecompArch, December 2026: files are written beside the old ones, which stay whole until then (core/recomparch/saving.h).
 
 #include <fmt/format.h>
 #include "common/archives.h"
@@ -11,6 +12,7 @@
 #include "core/file_sys/errors.h"
 #include "core/file_sys/savedata_archive.h"
 #include "core/hle/service/fs/archive.h"
+#include "core/recomparch/saving.h"
 
 SERIALIZE_EXPORT_IMPL(FileSys::ArchiveSource_SDSaveData)
 
@@ -84,17 +86,13 @@ Result ArchiveSource_SDSaveData::Format(u64 program_id,
         return ArticArchive::RespResult(resp);
     } else {
         std::string concrete_mount_point = GetSaveDataPath(mount_point, program_id);
+        RecompArch::FinishFolder(concrete_mount_point);
         FileUtil::DeleteDirRecursively(concrete_mount_point);
         FileUtil::CreateFullPath(concrete_mount_point);
 
         // Write the format metadata
         std::string metadata_path = GetSaveDataMetadataPath(mount_point, program_id);
-        FileUtil::IOFile file(metadata_path, "wb");
-
-        if (file.IsOpen()) {
-            file.WriteBytes(&format_info, sizeof(format_info));
-            return ResultSuccess;
-        }
+        RecompArch::WriteWhole(metadata_path, &format_info, sizeof(format_info));
         return ResultSuccess;
     }
 }

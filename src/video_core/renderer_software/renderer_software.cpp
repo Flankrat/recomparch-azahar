@@ -1,7 +1,9 @@
 // Copyright 2023-2025 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
+// Changed for RecompArch, December 2026: a picture at an address without memory is black.
 
+#include <algorithm>
 #include "common/color.h"
 #include "core/core.h"
 #include "video_core/gpu.h"
@@ -48,6 +50,11 @@ void RendererSoftware::LoadFBToScreenInfo(int i, const Pica::ColorFill& color_fi
     info.height = framebuffer.height;
     info.width = pixel_stride;
     info.pixels.resize(info.width * info.height * 4);
+    // (the program has given an address where no memory is)
+    if (!framebuffer_data && !color_fill.is_enabled) {
+        std::fill(info.pixels.begin(), info.pixels.end(), u8{0});
+        return;
+    }
 
     for (u32 y = 0; y < info.height; y++) {
         for (u32 x = 0; x < info.width; x++) {

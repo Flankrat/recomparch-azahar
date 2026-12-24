@@ -1,7 +1,7 @@
 // Copyright 2014-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
-// Changed for RecompArch, December 2026: tells whether a program is in the middle of saving (core/recomparch/saving.h).
+// Changed for RecompArch, December 2026: files are written beside the old ones, which stay whole until then (core/recomparch/saving.h).
 
 #include <algorithm>
 #include <iterator>
@@ -24,6 +24,7 @@ ResultVal<std::size_t> DiskFile::Read(const u64 offset, const std::size_t length
     if (!mode.read_flag)
         return ResultInvalidOpenFlags;
 
+    writing.Follow(file);
     file->Seek(offset, SEEK_SET);
     return file->ReadBytes(buffer, length);
 }
@@ -33,23 +34,28 @@ ResultVal<std::size_t> DiskFile::Write(const u64 offset, const std::size_t lengt
     if (!mode.write_flag)
         return ResultInvalidOpenFlags;
 
-    file->Seek(offset, SEEK_SET);
-    std::size_t written = file->WriteBytes(buffer, length);
-    writing.Written();
-    if (flush)
-        file->Flush();
-    return written;
+    if (!writing.Begin(file, true))
+        return 0ULL;
+    // (Clear: having read past the end counts as an error; Flush: a full disk is noticed here)
+    file->Clear();
+    const bool right = file->Seek(offset, SEEK_SET) &&
+                       file->WriteBytes(buffer, length) == length && file->Flush();
+    writing.Written(right);
+    return right ? length : 0;
 }
 
 u64 DiskFile::GetSize() const {
+    writing.Follow(file);
     return file->GetSize();
 }
 
 bool DiskFile::SetSize(const u64 size) const {
-    file->Resize(size);
-    file->Flush();
-    writing.Written();
-    return true;
+    if (!writing.Begin(file, size != 0))
+        return false;
+    file->Clear();
+    const bool right = file->Resize(size) && file->Flush();
+    writing.Written(right);
+    return right;
 }
 
 bool DiskFile::Close() {
@@ -61,6 +67,7 @@ bool DiskFile::Close() {
 DiskDirectory::DiskDirectory(const std::string& path) {
     directory.size = FileUtil::ScanDirectoryTree(path, directory);
     directory.isDirectory = true;
+    RecompArch::CorrectList(path, directory);
     children_iterator = directory.children.begin();
 }
 
