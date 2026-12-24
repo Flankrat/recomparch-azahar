@@ -30,7 +30,8 @@ struct FSTEntry;
 ///   leaves the old one alone for that long.
 /// - A file that was begun from nothing over an older one only gets its place without being closed 30 seconds after the last
 ///   writing, if it is at least as long as the old one, and never any more when the player has stopped the program.
-/// - A renamed file keeps its old name on the disk until it has got the new one.
+/// - A renamed file keeps its old name on the disk until it has got the new one, and no longer, also when the player has
+///   stopped the program.
 ///
 /// Times in which the program could have done something are the console's (ConsoleTime): they stand still in a pause and
 /// are longer on a slow computer.

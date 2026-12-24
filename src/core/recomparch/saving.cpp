@@ -51,6 +51,8 @@ struct UnfinishedFile {
     std::string path;
     // deleted by the program; the file is still there
     bool gone = false;
+    // what the disk has under this name was moved to another one: it isn't an old save that may have to come back
+    bool moved = false;
     // being written: `now`, by so many openings. fresh: it doesn't come from the old contents
     std::string now;
     int writers = 0;
@@ -231,6 +233,11 @@ static void TellOnce(const std::string& path) {
         Tell(path);
 }
 
+/// Only the name is left, by a rename
+static bool MovedAway(const File& file) {
+    return file->gone && file->moved && file->last.empty();
+}
+
 static bool Waits(const File& file) {
     return file->waits_for && !*file->waits_for;
 }
@@ -263,6 +270,7 @@ static bool Put(std::unique_lock<std::mutex>& lock, const File& file, bool keep_
     file->putting = false;
     if (right) {
         file->put = Clock::now();
+        file->moved = false;
         file->failed = file->failing = {};
         s_told.erase(Key(file->path));
         Settle(file);
@@ -349,6 +357,7 @@ static void AddGone(const std::string& path, const File& renamed) {
     if (!renamed->settled)
         renamed->settled = std::make_shared<bool>(false);
     file->waits_for = renamed->settled;
+    file->moved = true;
     Mark(file);
 }
 
@@ -372,6 +381,7 @@ static void ComesAfter(const File& file, const File& old) {
     file->failing = old->failing;
     std::swap(file->settled, old->settled);
     file->waits_for = old->waits_for;
+    file->moved = old->moved;
 }
 
 /// In the order in which the program finished them
@@ -405,7 +415,7 @@ static void Work() {
             }
             if (file->gone) {
                 // (the player has stopped the program: what it hasn't written again by now stays)
-                if (Now() - file->since < HALF_A_SAVE || s_stopping != Clock::time_point{})
+                if (!MovedAway(file) && (Now() - file->since < HALF_A_SAVE || s_stopping != Clock::time_point{}))
                     continue;
                 std::error_code ec;
                 fs::remove(Native(file->path), ec);
@@ -414,7 +424,8 @@ static void Work() {
                 else
                     Forget(file);
             } else if (!file->ready.empty()) {
-                if (file->bare ? Now() - file->since >= HALF_A_SAVE
+                // (bare: as with a deleted one)
+                if (file->bare ? Now() - file->since >= HALF_A_SAVE && s_stopping == Clock::time_point{}
                                : Now() - s_active >= QUIET || now - file->put >= AT_MOST)
                     Put(lock, file);
             } else if (StaysOpen(file) && now - file->put >= KEPT_OPEN) {
@@ -483,7 +494,7 @@ void EndSaves(bool stopped) {
     const auto until = s_stopping == Clock::time_point{} ? Clock::now() + 1s : s_stopping + TO_STOP;
     const auto files = InOrder();
     for (const auto& file : files) {
-        if (stopped && (file->ready.empty() || file->bare)) {
+        if (stopped && !MovedAway(file) && (file->ready.empty() || file->bare)) {
             Drop(file->ready);
             std::swap(file->ready, file->last);
             file->gone = false;
@@ -502,7 +513,7 @@ void EndSaves(bool stopped) {
     for (const auto& file : files) {
         // (renamed away, and the new name has got its place only now)
         std::error_code ec;
-        if (file->gone && !stopped && !Waits(file))
+        if (file->gone && (!stopped || MovedAway(file)) && !Waits(file))
             fs::remove(Native(file->path), ec);
         file->dead = true;
     }
@@ -518,7 +529,7 @@ bool IsSaving() {
     std::lock_guard lock(s_lock);
     return std::any_of(s_files.begin(), s_files.end(), [](const auto& entry) {
         const auto& file = *entry.second;
-        return file.gone || file.bare ||
+        return (file.gone && !MovedAway(entry.second)) || file.bare ||
                (file.writers > 0 && !file.wrong && Now() - file.written < QUIET);
     });
 }
@@ -662,6 +673,7 @@ bool RenameFile(const std::string& from, const std::string& to) {
         if (old) {
             moved->put = old->put;
             moved->waits_for = old->waits_for;
+            moved->moved = old->moved;
             Forget(old);
         }
         moved->path = to;
@@ -671,6 +683,7 @@ bool RenameFile(const std::string& from, const std::string& to) {
         AddGone(from, moved);
         return true;
     }
+    file->moved = old && old->moved;
     if (old) {
         file->put = old->put;
         if (!Waits(file))
@@ -727,7 +740,8 @@ void FinishFolder(const std::string& folder) {
                     else if (!other->last.empty() || !other->ready.empty())
                         Put(lock, other, true, !other->last.empty());
                 }
-            if (Waits(file))
+            // (the lock was open: it may have been dealt with meanwhile)
+            if (Find(lock, path) != file || Waits(file))
                 continue;
             std::error_code ec;
             fs::remove(Native(path), ec);
@@ -797,9 +811,11 @@ bool FileInWriting::Begin(std::unique_ptr<FileUtil::IOFile>& file, bool keep) {
         return false;
     if (unfinished) {
         const File file_now = unfinished;
-        s_changed.wait(lock, [&] { return !file_now->putting; });
-        // Writing begins again after a rest: what there was in the rest is whole
-        if (!file_now->dead && !file_now->now.empty() && Now() - file_now->written >= KEPT_OPEN) {
+        // Writing begins again after a rest: what there was in the rest is whole. (Only this waits for the disk)
+        const bool rested = Now() - file_now->written >= KEPT_OPEN;
+        if (rested)
+            s_changed.wait(lock, [&] { return !file_now->putting; });
+        if (rested && !file_now->dead && !file_now->now.empty()) {
             if (file_now->changed && !file_now->wrong && !OverOlder(file_now) && Snapshot(file_now))
                 s_active = Now();
             file_now->begun = file_now->written = Now();
