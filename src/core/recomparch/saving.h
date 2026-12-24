@@ -24,8 +24,10 @@ struct FSTEntry;
 ///   together, and a program that saves again and again doesn't wait for the disk each time; at the latest after a second.
 /// - A deleted file is deleted a second later, if the program hasn't made it anew. A new file that nothing is written
 ///   into waits as long. Both are the first half of a save, perhaps.
-/// - A file that stays open is put in its place every three seconds while it changes; one that was begun from nothing
-///   only after ten, because it is more likely to be a long save.
+/// - A file that stays open is put in its place every three seconds, once it has been written to for three seconds; one
+///   that was begun from nothing after ten, because it is more likely to be a long save, and never over a longer one. So
+///   a program that hangs in the middle of a save leaves the old one alone.
+/// - A renamed file keeps its old name on the disk until it has got the new one.
 ///
 /// Times in which the program could have done something are the console's (ConsoleTime): they stand still in a pause and
 /// are longer on a slow computer.
@@ -37,8 +39,8 @@ namespace RecompArch {
 /// trouble: called (from any thread) with a sentence for the player when a save can't be written.
 void StartSaves(const std::string& folder, std::function<void(const std::string&)> trouble);
 
-/// When the program doesn't run any more, before the console is switched off. stopped: the player ended it (else it
-/// ended by itself, and everything is as it wanted it). What is finished goes to its place; what a stopped program had
+/// When the program doesn't run any more, before the console is switched off. stopped: the player ended it, or it
+/// crashed (else it ended by itself, and everything is as it wanted it). What is finished goes to its place; what a stopped program had
 /// only begun is thrown away. Whatever is written later doesn't count.
 void EndSaves(bool stopped);
 
@@ -64,8 +66,10 @@ bool RemoveFile(const std::string& path);
 bool RenameFile(const std::string& from, const std::string& to);
 /// A small file that is written in one go, at once
 bool WriteWhole(const std::string& path, const void* data, std::size_t size);
-/// Before something is done to a whole folder: everything in it takes its place now
+/// Before something is done to a whole folder: everything in it, and a file of its own name, takes its place now
 void FinishFolder(const std::string& folder);
+/// Never onto a file (Windows would replace it)
+bool RenameFolder(const std::string& from, const std::string& to);
 /// A folder's list as the program must see it
 void CorrectList(const std::string& folder, FileUtil::FSTEntry& list);
 

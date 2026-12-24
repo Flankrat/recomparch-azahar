@@ -293,6 +293,7 @@ Result SDMCArchive::CreateDirectory(const Path& path, u32 attributes) const {
         break; // Expected 'success' case
     }
 
+    RecompArch::FinishFolder(full_path);
     if (FileUtil::CreateDir(mount_point + path.AsString())) {
         return ResultSuccess;
     }
@@ -321,9 +322,7 @@ Result SDMCArchive::RenameDirectory(const Path& src_path, const Path& dest_path)
     const auto src_path_full = path_parser_src.BuildHostPath(mount_point);
     const auto dest_path_full = path_parser_dest.BuildHostPath(mount_point);
 
-    RecompArch::FinishFolder(src_path_full);
-    RecompArch::FinishFolder(dest_path_full);
-    if (FileUtil::Rename(src_path_full, dest_path_full)) {
+    if (RecompArch::RenameFolder(src_path_full, dest_path_full)) {
         return ResultSuccess;
     }
 

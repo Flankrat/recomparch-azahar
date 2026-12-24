@@ -4,7 +4,7 @@
 // Changed for RecompArch, December 2026: knows files that aren't in their place yet (core/recomparch/saving.h).
 
 #include <algorithm>
-#include <set>
+#include <string_view>
 #include "common/file_util.h"
 #include "common/string_util.h"
 #include "core/file_sys/path_parser.h"
@@ -27,8 +27,8 @@ PathParser::PathParser(const Path& path) {
     // Filter out invalid characters for the host system.
     // Although some of these characters are valid on 3DS, they are unlikely to be used by games.
     if (std::find_if(path_string.begin(), path_string.end(), [](char c) {
-            static const std::set<char> invalid_chars{'<', '>', '\\', '|', ':', '\"', '*', '?'};
-            return invalid_chars.find(c) != invalid_chars.end();
+            // (no object that exit() destroys while the program still runs)
+            return std::string_view{"<>\\|:\"*?"}.find(c) != std::string_view::npos;
         }) != path_string.end()) {
         is_valid = false;
         return;
