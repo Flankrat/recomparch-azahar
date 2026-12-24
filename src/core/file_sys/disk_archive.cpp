@@ -1,6 +1,7 @@
 // Copyright 2014-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
+// Changed for RecompArch, December 2026: tells whether a program is in the middle of saving (core/recomparch/saving.h).
 
 #include <algorithm>
 #include <iterator>
@@ -34,6 +35,7 @@ ResultVal<std::size_t> DiskFile::Write(const u64 offset, const std::size_t lengt
 
     file->Seek(offset, SEEK_SET);
     std::size_t written = file->WriteBytes(buffer, length);
+    writing.Written();
     if (flush)
         file->Flush();
     return written;
@@ -46,11 +48,14 @@ u64 DiskFile::GetSize() const {
 bool DiskFile::SetSize(const u64 size) const {
     file->Resize(size);
     file->Flush();
+    writing.Written();
     return true;
 }
 
 bool DiskFile::Close() {
-    return file->Close();
+    const bool closed = file->Close();
+    writing.Closed();
+    return closed;
 }
 
 DiskDirectory::DiskDirectory(const std::string& path) {

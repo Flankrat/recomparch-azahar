@@ -1,6 +1,7 @@
 // Copyright 2014-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
+// Changed for RecompArch, December 2026: tells whether a program is in the middle of saving (core/recomparch/saving.h).
 
 #include <algorithm>
 #include <cstddef>
@@ -19,6 +20,7 @@
 #include "core/file_sys/archive_ncch.h"
 #include "core/file_sys/archive_other_savedata.h"
 #include "core/file_sys/archive_savedata.h"
+#include "core/recomparch/saving.h"
 #include "core/file_sys/archive_sdmc.h"
 #include "core/file_sys/archive_sdmcwriteonly.h"
 #include "core/file_sys/archive_selfncch.h"
@@ -132,6 +134,7 @@ Result ArchiveManager::DeleteFileFromArchive(ArchiveHandle archive_handle,
     if (archive == nullptr)
         return FileSys::ResultInvalidArchiveHandle;
 
+    RecompArch::SaveBegun();
     return archive->DeleteFile(path);
 }
 
@@ -145,7 +148,9 @@ Result ArchiveManager::RenameFileBetweenArchives(ArchiveHandle src_archive_handl
         return FileSys::ResultInvalidArchiveHandle;
 
     if (src_archive == dest_archive) {
-        return src_archive->RenameFile(src_path, dest_path);
+        const Result renamed = src_archive->RenameFile(src_path, dest_path);
+        RecompArch::SaveEnded();
+        return renamed;
     } else {
         // TODO: Implement renaming across archives
         return UnimplementedFunction(ErrorModule::FS);
@@ -176,6 +181,7 @@ Result ArchiveManager::CreateFileInArchive(ArchiveHandle archive_handle, const F
     if (archive == nullptr)
         return FileSys::ResultInvalidArchiveHandle;
 
+    RecompArch::SaveBegun();
     return archive->CreateFile(path, file_size, attributes);
 }
 
