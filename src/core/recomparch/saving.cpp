@@ -38,8 +38,11 @@ constexpr auto QUIET = 300ms;       // finished files wait until nothing was cha
 constexpr auto AT_MOST = 1s;        // ... but no longer than this after the last time
 constexpr auto SAME_SAVE = 400ms;   // a file that is begun so soon after another belongs to the same save, perhaps
 constexpr auto HALF_A_SAVE = 1s;    // a deleted file, or a new one without contents
-constexpr auto KEPT_OPEN = 3s;      // a file that stays open and changes
-constexpr auto LONG_SAVE = 10s;     // ... that was begun from nothing
+constexpr auto KEPT_OPEN = 3s;      // a file that stays open and is written to for so long; and a rest between two saves
+constexpr auto LONG_SAVE = 10s;     // ... that is new
+constexpr auto LEFT_OPEN = 30s;     // ... that nobody has written to for so long
+constexpr auto TO_STOP = 2s;        // for everything, from the player's Stop on
+constexpr auto TO_FINISH = 1700ms;  // ... of that for the program to finish a file
 constexpr auto AGAIN = 250ms;       // after a failure
 constexpr auto TELL_AFTER = 2s;     // failing for so long, the player hears of it
 constexpr u64 BIG = 64 * 1024 * 1024; // files that aren't copied without need
@@ -52,7 +55,7 @@ struct UnfinishedFile {
     std::string now;
     int writers = 0;
     bool fresh = false, changed = false, wrong = false;
-    Microseconds begun{}, written{}; // (console)
+    Microseconds begun{}, written{}; // the first writing since a rest, and the last one (console)
     // whole, not in its place yet. bare: just made, and nothing written into it
     std::string ready;
     bool bare = false;
@@ -91,6 +94,7 @@ static std::atomic<s64> s_console_time{0};  // since StartSaves
 static Microseconds s_console_last{0};      // as ConsoleTime said it
 static Microseconds s_active{-3600s};       // the program's last change to any file (console)
 static u64 s_changes = 0;
+static Clock::time_point s_stopping{};      // when the player stopped the program; 0: not yet
 
 static Microseconds Now() {
     if (s_console_counts)
@@ -290,19 +294,27 @@ static bool Snapshot(const File& file) {
     file->order = ++s_changes;
     file->bare = false;
     file->changed = false;
+    file->fresh = false; // (from now on it is written over its own older contents)
     return true;
+}
+
+/// Begun from nothing, and there is an older one that is whole
+static bool OverOlder(const File& file) {
+    return file->fresh && (OnDisk(file->path) || !file->ready.empty() || !file->last.empty());
 }
 
 /// Whether it is a file that stays open, not a save that is just being written
 static bool StaysOpen(const File& file) {
     if (file->writers == 0 || !file->changed || file->wrong)
         return false;
+    const bool left = Now() - file->written >= LEFT_OPEN;
+    if (OverOlder(file)) {
+        const auto size = [](const std::string& path) { return path.empty() || !OnDisk(path) ? 0 : FileUtil::GetSize(path); };
+        return left && s_stopping == Clock::time_point{} &&
+               size(file->now) >= std::max({size(file->path), size(file->ready), size(file->last)});
+    }
     // (by the last writing, not by now: a program that hangs in the middle of a save has the file open too)
-    if (!file->fresh)
-        return file->written - file->begun >= KEPT_OPEN;
-    const auto size = [](const std::string& path) { return path.empty() || !OnDisk(path) ? 0 : FileUtil::GetSize(path); };
-    return file->written - file->begun >= LONG_SAVE &&
-           size(file->now) >= std::max(size(file->path), size(file->last));
+    return left || file->written - file->begun >= (file->fresh ? LONG_SAVE : KEPT_OPEN);
 }
 
 static File Find(std::unique_lock<std::mutex>& lock, const std::string& path) {
@@ -392,7 +404,8 @@ static void Work() {
                 continue;
             }
             if (file->gone) {
-                if (Now() - file->since < HALF_A_SAVE)
+                // (the player has stopped the program: what it hasn't written again by now stays)
+                if (Now() - file->since < HALF_A_SAVE || s_stopping != Clock::time_point{})
                     continue;
                 std::error_code ec;
                 fs::remove(Native(file->path), ec);
@@ -430,6 +443,7 @@ void StartSaves(const std::string& folder, std::function<void(const std::string&
         s_folder += '/';
     s_trouble = std::move(trouble);
     s_told.clear();
+    s_stopping = {};
     s_console_counts = false;
     s_active = Now() - 1h;
     s_end = false;
@@ -460,16 +474,15 @@ void EndSaves(bool stopped) {
     std::unique_lock lock(s_lock);
     if (s_folder.empty())
         return;
+    if (stopped && s_stopping == Clock::time_point{})
+        s_stopping = Clock::now() - 1s; // (it crashed)
     for (const auto& file : InOrder())
         if (stopped ? StaysOpen(file) : file->writers > 0 && file->changed && !file->wrong)
             Snapshot(file);
     // (something else may have an old file open for a moment)
-    const auto until = Clock::now() + 1s;
+    const auto until = s_stopping == Clock::time_point{} ? Clock::now() + 1s : s_stopping + TO_STOP;
     const auto files = InOrder();
     for (const auto& file : files) {
-        std::error_code ec;
-        if (file->gone && !stopped && !Waits(file))
-            fs::remove(Native(file->path), ec);
         if (stopped && (file->ready.empty() || file->bare)) {
             Drop(file->ready);
             std::swap(file->ready, file->last);
@@ -482,8 +495,17 @@ void EndSaves(bool stopped) {
         if (!file->ready.empty())
             Keep(file);
     }
+    // (nobody waits any more for contents that the program has deleted under their new name)
     for (const auto& file : files)
+        if (file->gone && !stopped)
+            Settle(file);
+    for (const auto& file : files) {
+        // (renamed away, and the new name has got its place only now)
+        std::error_code ec;
+        if (file->gone && !stopped && !Waits(file))
+            fs::remove(Native(file->path), ec);
         file->dead = true;
+    }
     s_files.clear();
     std::error_code ec;
     fs::remove_all(Native(s_folder), ec);
@@ -515,8 +537,13 @@ void ConsoleTime(Microseconds time) {
 }
 
 bool MayStop(Clock::duration waited) {
+    {
+        std::lock_guard lock(s_lock);
+        if (s_stopping == Clock::time_point{})
+            s_stopping = Clock::now() - waited;
+    }
     if (IsSaving())
-        return waited > 2s;
+        return waited > TO_FINISH;
     std::lock_guard lock(s_lock);
     return Now() - s_active >= SAME_SAVE || waited > 1200ms;
 }
@@ -589,6 +616,8 @@ bool RemoveFile(const std::string& path) {
         file->gone = true;
         Mark(file);
         s_files[Key(path)] = file;
+    } else {
+        Settle(file); // (it was nowhere yet: nobody has to wait for it any more)
     }
     return true;
 }
@@ -686,9 +715,18 @@ void FinishFolder(const std::string& folder) {
         if (file->gone) {
             // (renamed out of this folder: its contents first)
             if (Waits(file))
-                for (const auto& other : InOrder())
-                    if (other->settled == file->waits_for && !other->ready.empty() && !other->putting)
-                        Put(lock, other, true);
+                for (const auto& other : InOrder()) {
+                    if (other->settled != file->waits_for)
+                        continue;
+                    s_changed.wait(lock, [&] { return !other->putting; });
+                    if (!other->settled)
+                        continue;
+                    // (they are its last contents if it is written anew just now; deleted since: nobody wants them)
+                    if (other->gone)
+                        Settle(other);
+                    else if (!other->last.empty() || !other->ready.empty())
+                        Put(lock, other, true, !other->last.empty());
+                }
             if (Waits(file))
                 continue;
             std::error_code ec;
@@ -757,8 +795,17 @@ bool FileInWriting::Begin(std::unique_ptr<FileUtil::IOFile>& file, bool keep) {
     std::unique_lock lock(s_lock);
     if (s_over)
         return false;
-    if (unfinished)
-        return !unfinished->dead;
+    if (unfinished) {
+        const File file_now = unfinished;
+        s_changed.wait(lock, [&] { return !file_now->putting; });
+        // Writing begins again after a rest: what there was in the rest is whole
+        if (!file_now->dead && !file_now->now.empty() && Now() - file_now->written >= KEPT_OPEN) {
+            if (file_now->changed && !file_now->wrong && !OverOlder(file_now) && Snapshot(file_now))
+                s_active = Now();
+            file_now->begun = file_now->written = Now();
+        }
+        return !file_now->dead;
+    }
     if (s_folder.empty()) {
         // (it was opened for reading so far)
         auto other = std::make_unique<FileUtil::IOFile>(path, "r+b");

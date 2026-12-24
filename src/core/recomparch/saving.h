@@ -24,9 +24,12 @@ struct FSTEntry;
 ///   together, and a program that saves again and again doesn't wait for the disk each time; at the latest after a second.
 /// - A deleted file is deleted a second later, if the program hasn't made it anew. A new file that nothing is written
 ///   into waits as long. Both are the first half of a save, perhaps.
-/// - A file that stays open is put in its place every three seconds, once it has been written to for three seconds; one
-///   that was begun from nothing after ten, because it is more likely to be a long save, and never over a longer one. So
-///   a program that hangs in the middle of a save leaves the old one alone.
+/// - A file that stays open is put in its place every three seconds, once it has been written to for three seconds (a new
+///   one: ten) without a rest as long as that. When writing begins again after such a rest, the file is put in its place
+///   as it was in the rest. And it is 30 seconds after the last writing. So a program that hangs in the middle of a save
+///   leaves the old one alone for that long.
+/// - A file that was begun from nothing over an older one only gets its place without being closed 30 seconds after the last
+///   writing, if it is at least as long as the old one, and never any more when the player has stopped the program.
 /// - A renamed file keeps its old name on the disk until it has got the new one.
 ///
 /// Times in which the program could have done something are the console's (ConsoleTime): they stand still in a pause and
@@ -51,8 +54,9 @@ void ConsoleTime(std::chrono::microseconds time);
 /// Whether the program is in the middle of a file
 [[nodiscard]] bool IsSaving();
 /// Whether the console may be switched off now that the player wants it since `waited`: not in the middle of a file, for
-/// two seconds at most, and not between the files of one save, that is until 400 ms after the last change, for 1.2 s at
-/// most (a program that saves all the time stops between two files then)
+/// less than two seconds, and not between the files of one save, that is until 400 ms after the last change, for 1.2 s at
+/// most (a program that saves all the time stops between two files then). Together with EndSaves it is two seconds, also
+/// when a save can't be put in its place. Only to be asked once the player has stopped the program
 [[nodiscard]] bool MayStop(std::chrono::steady_clock::duration waited);
 
 enum class FileState { OnDisk, Gone, Unfinished };
